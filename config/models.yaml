@@ -1,0 +1,31 @@
+# Цепочки нейросетей. Порядок = приоритет: при ошибке или таймауте берётся следующая.
+# Шлюз: ИИ-шлюз Beget, OpenAI-совместимый API. Точные ID моделей уточнить запросом GET /models
+# (здесь — названия из панели Beget на 03.12.2026). Цены ₽ за 1 млн токенов: вход / выход.
+gateway:
+  base_url_env: BEGET_AI_BASE_URL
+  api_key_env: BEGET_AI_API_KEY
+  timeout_sec: 90
+  max_retries_per_model: 1
+
+models:
+  claude-sonnet-5.5:   {display: "Claude Sonnet 5.5",  price_in: 244, price_out: 1220, vision: check}
+  gpt-6.1-sol:         {display: "GPT-6.1 Sol",        price_in: 488, price_out: 1830, vision: check}
+  gemini-3.8-flash:    {display: "Gemini 3.8 Flash",   price_in: 92,  price_out: 458,  vision: check}
+  deepseek-v4-pro:     {display: "DeepSeek V4 Pro",    price_in: 158, price_out: 474,  vision: false}
+  deepseek-v4-flash:   {display: "DeepSeek V4 Flash",  price_in: 9,   price_out: 17,   vision: false}
+
+chains:
+  # Подбор оборудования: разбор найденных страниц производителей и продавцов, сборка спецификации
+  podbor_main:     [claude-sonnet-5.5, gpt-6.1-sol, gemini-3.8-flash]
+  # Кросс: чтение фото шильды (нужна модель, читающая изображения — проверить на шлюзе)
+  kross_nameplate: [claude-sonnet-5.5, gemini-3.8-flash, gpt-6.1-sol]
+  # Кросс: подсказка, когда в базе ничего не найдено (номера только в комментарий)
+  kross_fallback:  [claude-sonnet-5.5, gemini-3.8-flash, deepseek-v4-pro]
+  # Простые задачи: разбор текста заявки, классификация
+  cheap:           [deepseek-v4-flash, gemini-3.8-flash]
+
+# Запасной канал вне Beget (на случай сбоя шлюза) — подключить на этапе 1
+fallback_gateway:
+  enabled: false
+  base_url_env: FALLBACK_AI_BASE_URL
+  api_key_env: FALLBACK_AI_API_KEY

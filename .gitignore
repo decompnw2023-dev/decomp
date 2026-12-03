@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+*.dump
+*.tar
+*.tar.gz
+*.sqlite
+*.db
+__pycache__/
+.venv/
+venv/
+backups/
+tmp/
+*.log
+.pip-cache/
+node_modules/
