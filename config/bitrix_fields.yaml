@@ -1,0 +1,38 @@
+# Смарт-процесс «Заявки на подбор запчастей», entityTypeId 1056, поля UF_CRM_18_* (в REST crm.item.* — ключи ufCrm18…)
+# Обновлено 03.12.2026: добавлены поля подбора оборудования (раздел карточки «Подбор оборудования», общий вид).
+entity_type_id: 1056
+common:
+  tip_zayavki:      {code: ufCrm18TipZayavki, type: enumeration, label: "Тип заявки", enum: {1582: Запчасти, 1584: Оборудование}, default: 1582, note: "пусто = Запчасти"}
+  brand:            {code: ufCrm18_1789567594004, type: string, label: "Бренд компрессора", note: "для оборудования — бренды через запятую"}
+  pressure_bar:     {code: ufCrm18_1790843888970, type: double, label: "Давление (бар)", note: "для оборудования — давление у потребителя"}
+  agent_comment:    {code: ufCrm18_1789567810, type: string, multiple: true, label: "Комментарий агента", note: "для оборудования — результат подбора"}
+  rating:           {code: ufCrm18_1790844946288, type: enumeration, label: "Оценка работы агента", enum: {1528: Не проверено, 1522: Верно, 1524: Частично верно, 1526: Неверно}}
+  manager_comment:  {code: ufCrm18_1790845059422, type: rich_text, multiple: true, label: "Комментарий менеджера"}
+parts:   # модуль «Запчасти» (Кросс)
+  model:            {code: ufCrm18_1789567614648, type: string, label: "Модель"}
+  serial:           {code: ufCrm18_1789567632324, type: string, label: "Серийный номер"}
+  part_description: {code: ufCrm18_1789567660357, type: string, label: "Описание детали"}
+  part_number_known: {code: ufCrm18_1790859897255, type: string, label: "Номер детали (если известен)"}
+  photo_old:        {code: ufCrm18_1789567685226, type: file, label: "Фото шильды/детали"}
+  photos:           {code: ufCrm18_1793010219116, type: file, multiple: true, label: "Фото шильды и деталей"}
+  catalog_number:   {code: ufCrm18_1789567716728, type: string, label: "Каталожный номер (результат)"}
+  cross_numbers:    {code: ufCrm18_1789567740468, type: string, label: "Кросс-номера"}
+  confidence:       {code: ufCrm18_1789567786346, type: enumeration, label: "Уверенность", enum: {1504: Высокая, 1506: Средняя, 1508: Нужны уточнения}}
+  power_kw:         {code: ufCrm18_1790843853048, type: double, label: "Мощность (кВт)"}
+  capacity:         {code: ufCrm18_1790843910329, type: string, label: "Производительность"}
+  year:             {code: ufCrm18_1790843948469, type: double, label: "Год выпуска"}
+  correct_number:   {code: ufCrm18_1790844994058, type: string, label: "Правильный номер"}
+equipment:   # модуль «Оборудование» (Подбор)
+  brands_aux:       {code: ufCrm18BrendyDop, type: string, label: "Бренды допоборудования"}
+  flow:             {code: ufCrm18Rashod, type: double, label: "Расход"}
+  flow_unit:        {code: ufCrm18EdRashoda, type: enumeration, label: "Единица расхода", enum: {1586: м³/мин, 1588: м³/ч, 1590: л/мин, 1592: л/с}}
+  flow_profile:     {code: ufCrm18HarakterRashoda, type: enumeration, label: "Характер расхода", enum: {1594: Постоянный, 1596: Пиковый, 1598: Не знаю}}
+  application:      {code: ufCrm18Primenenie, type: enumeration, label: "Применение", enum: {1600: Пневмоинструмент и сборка, 1602: Покраска, 1604: Пищевое, 1606: Электроника, 1608: Лазерная резка, 1610: Пескоструй, 1612: Другое}}
+  duty:             {code: ufCrm18RezhimRaboty, type: enumeration, label: "Режим работы", enum: {1614: 1 смена, 1616: 2 смены, 1618: 24/7}}
+  room_temp_c:      {code: ufCrm18TempPomesh, type: double, label: "Температура в помещении, °C"}
+  need_reserve:     {code: ufCrm18NuzhenRezerv, type: boolean, label: "Нужен резерв"}
+  air_class:        {code: ufCrm18KlassVozduha, type: string, label: "Класс воздуха ISO 8573-1"}
+  wishes:           {code: ufCrm18Pozhelaniya, type: string, label: "Пожелания, бюджет"}
+  revision:         {code: ufCrm18PravkaAgentu, type: string, label: "Правка для агента"}
+  version:          {code: ufCrm18VersiyaPodbora, type: integer, label: "Версия подбора", writer: agent}
+  total_rf:         {code: ufCrm18ItogoRf, type: money, label: "Итого подтверждённое РФ, ₽", writer: agent}
