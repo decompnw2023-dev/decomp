@@ -1,6 +1,6 @@
 # Шаг 0. Новый сервер Beget для «Кросса»: защита и основа
 
-Сервер: Beget VPS «Decomp», СПб, IP 90.156.168.17, Ubuntu 24.04.
+Сервер: Beget VPS «Decomp», СПб, IP 90.156.168.17, Ubuntu 26.04.1 LTS (Beget поставил 26.04, не 24.04).
 Claude Code НЕ ставится на сервер: из РФ сервисы Anthropic недоступны (установщик возвращает страницу «недоступно в регионе»). Claude Code работает на ноутбуке в `D:\decomp` и выполняет команды на сервере через `ssh decomp "<команда>"`. Плюс: на сервере нет входа в Claude.
 
 ## А. Ключ SSH для входа без пароля (делаете вы, PowerShell на ноутбуке)
@@ -21,13 +21,13 @@ Claude Code НЕ ставится на сервер: из РФ сервисы An
 
 ## Б. Задание для Claude Code (запускать на ноутбуке: `cd D:\decomp`, затем `claude`)
 ```
-Прочитай CLAUDE.md и docs/runbooks/shag0_server.md. Настраиваем новый сервер Ubuntu 24.04 (IP 90.156.168.17). Ты работаешь на моём ноутбуке (Windows) и выполняешь команды на сервере только так: ssh decomp "<команда>". Я не программист: объясняй коротко, показывай каждую команду до запуска, после каждого пункта проверяй результат. Пароли и ключи на экран не выводи. Из старого бэкапа ничего не восстанавливай.
+Прочитай CLAUDE.md и docs/runbooks/shag0_server.md. Настраиваем новый сервер Ubuntu 26.04 LTS (IP 90.156.168.17). Ты работаешь на моём ноутбуке (Windows) и выполняешь команды на сервере только так: ssh decomp "<команда>". Я не программист: объясняй коротко, показывай каждую команду до запуска, после каждого пункта проверяй результат. Пароли и ключи на экран не выводи. Из старого бэкапа ничего не восстанавливай.
 
-1. Обнови систему (apt update && apt upgrade -y, неинтерактивно). Не запускай do-release-upgrade.
+1. Обнови систему (apt update && apt upgrade -y, неинтерактивно). Не запускай do-release-upgrade. Затем в /root/.ssh/authorized_keys оставь только тот ключ, который совпадает с моим текущим ~/.ssh/decomp_beget.pub на ноутбуке (там есть второй, старый ключ с тем же комментарием decomp-laptop — его удали). Сначала покажи, сколько ключей было и сколько останется, и проверь вход ssh decomp после правки.
 2. Создай пользователя deploy с sudo без пароля для этого пользователя, скопируй ему мой ключ из /root/.ssh/authorized_keys. Добавь в мой ~/.ssh/config запись Host decomp-deploy (тот же IP и ключ, User deploy) и проверь вход: ssh decomp-deploy "whoami". Только после успешной проверки и моего «да» отключи вход root по SSH и вход по паролю (PermitRootLogin no, PasswordAuthentication no), перезапусти ssh и снова проверь ssh decomp-deploy. Затем переключи запись Host decomp на User deploy.
 3. Файрвол ufw: разрешить 22 только с моего IP (спроси его), 80 и 443 для всех; всё остальное закрыть. Включай ufw только после проверки, что правило для 22 есть, и сразу проверь, что ssh decomp-deploy работает.
 4. Поставь fail2ban и unattended-upgrades.
-5. Поставь Docker и docker compose plugin из официального репозитория Docker; добавь deploy в группу docker.
+5. Поставь Docker и docker compose plugin из официального репозитория Docker (для Ubuntu 26.04; если репозиторий Docker ещё не поддерживает эту версию — скажи мне и предложи вариант, не ставь пакеты из случайных источников); добавь deploy в группу docker.
 6. Создай /opt/kross/infra/docker-compose.yml: postgres:16 (том pgdata, shm_size 256mb, порт 127.0.0.1:5432:5432) и n8n (последняя стабильная, том n8n_data, порт 127.0.0.1:5678:5678, N8N_HOST=n8n.decompnw.ru, WEBHOOK_URL=https://n8n.decompnw.ru/, N8N_PROTOCOL=https). Пароли и N8N_ENCRYPTION_KEY сгенерируй случайно на сервере и запиши в /opt/kross/infra/.env (chmod 600), на экран не выводи. Запусти контейнеры.
 7. Поставь nginx и certbot. Сайт n8n.decompnw.ru проксирует на 127.0.0.1:5678 (с websocket). Сертификат Let's Encrypt — только после моего подтверждения, что DNS n8n.decompnw.ru указывает на 90.156.168.17.
 8. Создай на сервере deploy-ключ GitHub (/home/deploy/.ssh/github_decomp, ed25519), покажи ТОЛЬКО публичную часть: я добавлю её в репозиторий decompnw2023-dev/decomp как Deploy key только на чтение. Проверь: ssh decomp-deploy "git ls-remote git@github.com:decompnw2023-dev/decomp.git".

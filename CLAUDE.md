@@ -37,4 +37,4 @@
 
 ## Окружения
 - Ноутбук (Windows, PowerShell): папка `D:\decomp`. Всё тяжёлое — только на диске D.
-- Сервер Beget (Ubuntu 24.04): `/opt/kross`, пользователь `deploy`, Docker Compose в `infra/`.
+- Сервер Beget (Ubuntu 26.04 LTS, IP 90.156.168.17): `/opt/kross`, пользователь `deploy`, Docker Compose в `infra/`.
