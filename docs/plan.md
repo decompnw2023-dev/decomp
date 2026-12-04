@@ -18,6 +18,7 @@
 - Поисковый API для цен и моделей (кандидат: Яндекс Поиск API) — выбрать на этапе 1.
 
 ## Журнал
+- 04.12.2026 — шаг 0 выполнен, кроме сертификата: ждём A-запись n8n у Yutex (запрос в поддержку). Сводка `docs/handoff/handoff_v12.md`.
 - 04.12.2026 — шаг 0 на сервере: обновление + новое ядро (перезагрузка); в authorized_keys root оставлен 1 ключ (удалены 2 старых decomp-laptop и beget-access-key); пользователь deploy (sudo без пароля), root и пароли по SSH выключены; ufw 22/80/443 (22 для всех — IP владельца меняется); fail2ban (sshd), unattended-upgrades; Docker 29.10 + Compose 5.8 из репозитория Docker (resolute); `infra/docker-compose.yml`: postgres:16 (база atlas_catalog, отдельная база n8n) + n8n 3.4.4, порты на 127.0.0.1, секреты в `/opt/kross/infra/.env`; nginx + certbot, сайт n8n.decompnw.ru; deploy-ключ GitHub, `git ls-remote` проходит. Сертификат не выпущен: DNS домена у Yutex, запись `n8n` ещё указывает на 159.194.200.120.
 - 03.12.2026 — VPS Beget 90.156.168.17 (Ubuntu 26.04); Claude Code работает с ноутбука по SSH (Anthropic недоступен из РФ); сводка `docs/handoff/handoff_v11.md`.
 - 03.12.2026 — Claude создал 14 полей в смарт-процессе 1056 и раздел карточки «Подбор оборудования»; 3 существующих поля переиспользуются (Бренд компрессора, Давление, Комментарий агента). Коды — `config/bitrix_fields.yaml`.
