@@ -77,6 +77,11 @@ class CalcResult:
     air_class: Value | None = None
 
 
+def _n(x: float) -> str:
+    """Число по-русски: 13 → «13», 16.25 → «16,25»."""
+    return f"{x:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
 def to_m3min(flow: float, unit: str) -> float:
     if unit not in FLOW_TO_M3MIN:
         raise ValueError(f"неизвестная единица расхода: {unit}")
@@ -152,11 +157,11 @@ def calculate(req: EquipmentRequest) -> CalcResult:
     # M2 — требуемый FAD
     r.reserve_pct = 20 if profile else 25
     q_req = q * (1 + r.reserve_pct / 100)
-    r.q_req = Value(round(q_req, 2), "≈", f"{q:.2f} × (1 + {r.reserve_pct} %)")
+    r.q_req = Value(round(q_req, 2), "≈", f"{_n(q)} × (1 + {r.reserve_pct} %)")
 
     # давление компрессора
     p_c, in_row = compressor_pressure(req.pressure_bar)
-    r.p_c = Value(p_c, "≈", f"{req.pressure_bar:g} + {NETWORK_LOSS_BAR:g} бар потерь сети, вверх до ряда 7,5/8/10/13")
+    r.p_c = Value(p_c, "≈", f"{_n(req.pressure_bar)} + {_n(NETWORK_LOSS_BAR)} бар потерь сети, вверх до ряда 7,5/8/10/13")
     if not in_row:
         r.warnings.append(f"давление компрессора {p_c:g} бар выше стандартного ряда — нужна модель на 15–16 бар")
 
@@ -183,7 +188,7 @@ def calculate(req: EquipmentRequest) -> CalcResult:
     if k is None:
         r.warnings.append(f"температура в помещении {temp:g} °C — выше 40 °C, поправки осушителя только по паспорту")
     else:
-        r.dryer_min_m3min = Value(round(q_req / k, 2), "≈", f"{q_req:.2f} / K={k} при {temp:g} °C, уточнить по паспорту осушителя")
+        r.dryer_min_m3min = Value(round(q_req / k, 2), "≈", f"{_n(q_req)} / K={_n(k)} при {temp:g} °C, уточнить по паспорту осушителя")
 
     # M5 — класс воздуха
     if req.air_class:
