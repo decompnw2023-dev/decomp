@@ -1,31 +1,60 @@
-# Цепочки нейросетей. Порядок = приоритет: при ошибке или таймауте берётся следующая.
-# Шлюз: ИИ-шлюз Beget, OpenAI-совместимый API. Точные ID моделей уточнить запросом GET /models
-# (здесь — названия из панели Beget на 03.12.2026). Цены ₽ за 1 млн токенов: вход / выход.
-gateway:
-  base_url_env: BEGET_AI_BASE_URL
-  api_key_env: BEGET_AI_API_KEY
-  timeout_sec: 90
-  max_retries_per_model: 1
+# Нейросети: поставщики (providers) и цепочки (chains).
+# Цепочка — список шагов «поставщик / модель». Порядок = приоритет: при ошибке, таймауте или
+# пустом ответе запрос уходит следующему шагу. Шаг пропускается, если у поставщика нет ключа в .env.
+# ID моделей уточнить запросом GET /models у каждого поставщика (помечено "check").
+# Цены — ₽ за 1 млн токенов (вход / выход), для учёта расходов; null = цена не внесена.
+providers:
+  anthropic:        # Claude API напрямую (OpenAI-совместимый вход Anthropic). Из РФ может отклоняться по региону.
+    base_url: https://api.anthropic.com/v1
+    api_key_env: ANTHROPIC_API_KEY
+  proxyapi:         # ProxyAPI, российский агрегатор, оплата в рублях
+    base_url: https://openai.api.proxyapi.ru/v1
+    api_key_env: PROXYAPI_KEY
+  yandex:           # Yandex AI Studio (YandexGPT); нужен ещё YANDEX_FOLDER_ID
+    base_url: https://ai.api.cloud.yandex.net/v1
+    api_key_env: YANDEX_API_KEY
+    folder_env: YANDEX_FOLDER_ID
+  beget:            # ИИ-шлюз Beget (создание ключей временно недоступно на 07.12.2026)
+    base_url_env: BEGET_AI_BASE_URL
+    api_key_env: BEGET_AI_API_KEY
 
-models:
-  claude-sonnet-5.5:   {display: "Claude Sonnet 5.5",  price_in: 244, price_out: 1220, vision: check}
-  gpt-6.1-sol:         {display: "GPT-6.1 Sol",        price_in: 488, price_out: 1830, vision: check}
-  gemini-3.8-flash:    {display: "Gemini 3.8 Flash",   price_in: 92,  price_out: 458,  vision: check}
-  deepseek-v4-pro:     {display: "DeepSeek V4 Pro",    price_in: 158, price_out: 474,  vision: false}
-  deepseek-v4-flash:   {display: "DeepSeek V4 Flash",  price_in: 9,   price_out: 17,   vision: false}
+defaults:
+  timeout_sec: 90
+  max_retries_per_step: 1
+
+models:   # провайдер/модель → цены (₽ за 1 млн токенов) и умеет ли читать изображения
+  anthropic/claude-sonnet-5-5:          {price_in: null, price_out: null, vision: true}
+  proxyapi/anthropic/claude-sonnet-5-5: {price_in: null, price_out: null, vision: true,  id_check: true}
+  proxyapi/openai/gpt-6.1-sol:          {price_in: null, price_out: null, vision: check, id_check: true}
+  proxyapi/gemini/gemini-3.8-flash:     {price_in: null, price_out: null, vision: check, id_check: true}
+  proxyapi/deepseek/deepseek-v4-flash:  {price_in: null, price_out: null, vision: false, id_check: true}
+  yandex/yandexgpt/latest:              {price_in: null, price_out: null, vision: false}
+  beget/claude-sonnet-5.5:              {price_in: 244, price_out: 1220, vision: check, id_check: true}
+  beget/gemini-3.8-flash:               {price_in: 92,  price_out: 458,  vision: check, id_check: true}
+  beget/deepseek-v4-flash:              {price_in: 9,   price_out: 17,   vision: false, id_check: true}
 
 chains:
-  # Подбор оборудования: разбор найденных страниц производителей и продавцов, сборка спецификации
-  podbor_main:     [claude-sonnet-5.5, gpt-6.1-sol, gemini-3.8-flash]
-  # Кросс: чтение фото шильды (нужна модель, читающая изображения — проверить на шлюзе)
-  kross_nameplate: [claude-sonnet-5.5, gemini-3.8-flash, gpt-6.1-sol]
+  # Подбор оборудования: разбор страниц каталогов и цен, сборка спецификации
+  podbor_main:
+    - anthropic/claude-sonnet-5-5
+    - proxyapi/anthropic/claude-sonnet-5-5
+    - proxyapi/openai/gpt-6.1-sol
+    - beget/claude-sonnet-5.5
+    - yandex/yandexgpt/latest
+  # Кросс: чтение фото шильды (только модели, читающие изображения)
+  kross_nameplate:
+    - anthropic/claude-sonnet-5-5
+    - proxyapi/anthropic/claude-sonnet-5-5
+    - proxyapi/gemini/gemini-3.8-flash
+    - beget/claude-sonnet-5.5
   # Кросс: подсказка, когда в базе ничего не найдено (номера только в комментарий)
-  kross_fallback:  [claude-sonnet-5.5, gemini-3.8-flash, deepseek-v4-pro]
+  kross_fallback:
+    - anthropic/claude-sonnet-5-5
+    - proxyapi/anthropic/claude-sonnet-5-5
+    - proxyapi/gemini/gemini-3.8-flash
+    - yandex/yandexgpt/latest
   # Простые задачи: разбор текста заявки, классификация
-  cheap:           [deepseek-v4-flash, gemini-3.8-flash]
-
-# Запасной канал вне Beget (на случай сбоя шлюза) — подключить на этапе 1
-fallback_gateway:
-  enabled: false
-  base_url_env: FALLBACK_AI_BASE_URL
-  api_key_env: FALLBACK_AI_API_KEY
+  cheap:
+    - proxyapi/deepseek/deepseek-v4-flash
+    - beget/deepseek-v4-flash
+    - yandex/yandexgpt/latest
