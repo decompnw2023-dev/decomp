@@ -219,6 +219,9 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         return [f"Нужен инженер: {calc.stop_reason}"], {}
 
     checks = [check_brand(req, calc, s) for s in searches]
+    if searches and all(s.data is None for s in searches):
+        errs = "; ".join(f"{s.brand}: " + ", ".join(a["error"] for a in s.attempts) for s in searches)
+        return [f"ОШИБКА ПОИСКА: подбор не выполнен по техническим причинам ({errs}). Повторите позже; если повторяется — сообщите администратору."], {}
     if checks and all(not c.data or not c.data.get("found", True) or not c.data.get("compressor") for c in checks):
         reasons = "; ".join(c.warnings[0] for c in checks if c.warnings)
         return [f"Нужен инженер: ни у одного из названных брендов нет подходящей модели ({reasons})"], {}

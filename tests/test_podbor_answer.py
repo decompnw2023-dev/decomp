@@ -196,3 +196,8 @@ def test_request_list_for_manufacturer():
     assert "- Компрессор TEST-75V — 2 шт" in t
     assert "- Осушитель — модель подобрать производителю" in t
     assert "ориентир рынка" in t
+
+
+def test_search_failure_is_technical_not_engineer():
+    res = run_podbor(req(), None, cached=[SearchResult(brand="TESTBRAND", data=None, attempts=[{"step": "x", "error": "нет ключа"}])])
+    assert res.text.startswith("ОШИБКА ПОИСКА") and "Нужен инженер" not in res.text
