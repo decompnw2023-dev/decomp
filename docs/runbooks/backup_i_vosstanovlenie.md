@@ -16,6 +16,8 @@
 ## Восстановление на чистом сервере
 1. Расшифровать (на ноутбуке или новом сервере; ключ из Bitwarden сохранить во временный файл `key.txt`, после — удалить):
    `age -d -i key.txt kross_<дата>.tar.age | tar -x -C ./restore`
+   В `key.txt` — строка `AGE-SECRET-KEY-1…` отдельной строкой (строки с `#` можно оставить). Если из Bitwarden публичный и закрытый ключ скопировались одной строкой через пробел, age выдаст «apparent recipient found in identities file» — оставьте в файле только `AGE-SECRET-KEY-1…`.
+   На Windows: `winget install --id FiloSottile.age --exact`; распаковка — `age -d -i key.txt -o kross.tar kross_<дата>.tar.age`, затем `tar -xf kross.tar -C restore` (PowerShell; в Git Bash tar принимает `D:` за адрес сервера). `pg_restore` на ноутбуке не нужен: проверить дамп можно на сервере — `ssh decomp 'cd /opt/kross/infra && docker compose exec -T postgres pg_restore --list' < atlas_catalog.dump`.
 2. Сервер по `docs/runbooks/shag0_server.md`, код: `git clone` в `/opt/kross`, `infra.env` → `/opt/kross/infra/.env` (chmod 600).
 3. `cd /opt/kross/infra && docker compose up -d postgres` и дождаться healthy.
 4. База каталога (пустая база создаётся при первом запуске): 
