@@ -238,3 +238,10 @@ def test_builtin_separator_skips_cyclone():
     assert "- Влагоотделитель" not in t
     r = req()
     assert "builtin_separator = true" in build_prompt(r, calculate(r), "TESTBRAND")
+
+
+def test_builtin_controller_not_in_request_list():
+    d = data(prices=[])
+    d["controller"] = {"model": "TEST Neuron (встроен в компрессор)", "url": U + "k"}
+    t = run(req(), d).text
+    assert "Контроллер группы: TEST Neuron" in t and "- Контроллер группы TEST Neuron" not in t

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -197,6 +198,8 @@ def request_list(d: dict, room_temp_c: float | None = None) -> list[str]:
             out.append(f"- Осушитель — подобрать производителю на ≥ {_n(round(small_dryer_need, 1))} м³/мин номинала "
                        f"({it.get('model')} маловат)")
             continue
+        if it and it.get("model") and re.search(r"встро", str(it.get("model")) + " " + str(it.get("note") or ""), re.I):
+            continue   # встроенное в компрессор отдельно не заказывается (например, контроллер Neuron)
         if it and it.get("model"):
             out.append(f"- {name} {it['model']} — 1 шт")
         elif key == "separator" and comp.get("builtin_separator"):
