@@ -54,6 +54,16 @@ def main(src: str, dst: str) -> None:
             a["value"] = CLAUDE_MODEL
         if a["name"] == "anthropic_api_key":
             a["value"] = "__PROXYAPI_KEY__"
+    # модель по умолчанию, если поле claude_model пустое или удалено (случай 10.12.2026: ProxyAPI отвечал 400)
+    prep = N.get("Подготовка запроса по шильде")
+    if prep and "s.claude_model ||" not in prep["parameters"]["jsCode"]:
+        prep["parameters"]["jsCode"] = prep["parameters"]["jsCode"].replace(
+            "model: s.claude_model,", f"model: s.claude_model || '{CLAUDE_MODEL}',")
+    ask = N.get("Запрос к Claude (идентификация)")
+    if ask and "claude_model ||" not in ask["parameters"].get("jsonBody", ""):
+        ask["parameters"]["jsonBody"] = ask["parameters"]["jsonBody"].replace(
+            "model: $('Настройки — API и вебхук').item.json.claude_model,",
+            f"model: $('Настройки — API и вебхук').item.json.claude_model || '{CLAUDE_MODEL}',")
     for nm in ("Запрос к Claude (идентификация)", "Распознать шильду"):
         if nm in N:
             prm = N[nm]["parameters"]

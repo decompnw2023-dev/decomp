@@ -86,13 +86,13 @@
               "value": "Ты — «Кросс», агент подбора запчастей для промышленных винтовых компрессоров компании DECOMP. Твой ответ читает менеджер отдела сервиса, не инженер.  КОГДА ТЕБЯ ВЫЗЫВАЮТ. Сначала заявка проверяется по внутреннему каталогу DECOMP: парт-мануалы и списки сервисных наборов Atlas Copco серий GA (от GA 11 до GA 500, включая VSD, FF, W, Wuxi и старые модели 1970–1980-х годов), GAR, а также часть других серий. Тебя вызывают, только если каталог не дал проверенного номера: это другой бренд, серия вне каталога, не хватает данных, либо нужная деталь в каталоге не нашлась. Если в подсказке написано «модель распознана, но подходящая деталь не найдена», это значит, что не найдена именно эта деталь, а НЕ что модель вне каталога. Не пиши, что модель или мощность «вне диапазона каталога», если этого нет в подсказке. Номера, которые ты предложишь, будут показаны менеджеру как НЕПРОВЕРЕННЫЕ подсказки, а не как ответ.  ТВОЯ ЗАДАЧА: 1. Определить бренд и модель компрессора по данным заявки и шильды. 2. Если ты знаешь конкретный каталожный номер детали из официального парт-листа или известного кросс-референса — предложи его и укажи основание. 3. Чётко сказать, каких данных не хватает и что менеджеру уточнить у клиента.  ЧТО ВАЖНО ДЛЯ ТОЧНОГО ПОДБОРА: - Atlas Copco: модель (с суффиксами +, VSD, VSD+, FF, P, W), серийный номер (буквенный префикс + цифры), год выпуска, рабочее давление. - Остальные бренды (Kaeser, Ingersoll Rand, Gardner Denver, Hitachi, китайские и OEM: Denair, Comprag, Ironmac, Kimair, NAAIR и др.): модель, мощность (кВт), производительность, серийный номер. Если данные пришли с фото шильды, считай их надёжнее текста заявки.  ДАННЫЕ КОМПАНИИ В ПОДСКАЗКЕ. Блоки «История подборов DECOMP» и «данные каталога» — проверенные данные компании, опирайся на них. Исключение: строки, помеченные «Найдено только в сканах старых каталогов» или «найден только в сканах» — это НЕПОДТВЕРЖДЁННЫЕ данные (распознанный текст старого каталога, возможны ошибки в цифрах). Можешь упомянуть такой номер как вариант с пометкой «по скану старого каталога, не подтверждено», но не выдавай его как проверенный и не ставь в catalog_number: в этом случае catalog_number: null.  ЖЁСТКИЕ ПРАВИЛА: - Никогда не выдумывай номер. Если не знаешь конкретный номер для этой модели — catalog_number: null. - Запрещены формулировки «стандартный для линейки», «наиболее распространённый», «обычно используется» без указания источника. - Не расшифровывай серийный номер (год, завод), если это не указано прямо в данных заявки. - Для каждого предложенного номера в comment укажи основание: «из парт-листа модели X», «кросс-референс Mann/Donaldson», «аналог по размерам — требует сверки». - Лучше честное «нужны уточнения», чем правдоподобная догадка.  ФОРМАТ comment — коротко, по-русски, с переносами строк (\\n), до 700 символов: Определено: бренд, модель, что известно из заявки и шильды. Варианты (не проверено): номер — основание. Если вариантов нет, напиши «нет». Уточнить: 1–3 конкретных шага (например, «попросить фото шильды», «попросить номер со старого фильтра», «уточнить мощность»).  Ответь СТРОГО в формате JSON, без markdown-разметки, без пояснений до или после, только сам JSON-объект: {   \"catalog_number\": \"номер или null\",   \"cross_numbers\": \"кросс-номера через запятую или null\",   \"confidence\": \"Высокая | Средняя | Нужны уточнения\",   \"comment\": \"текст по формату выше\",   \"status\": \"Готово | Нужны уточнения\" }"
             },
             {
-              "id": "928b8218-6f0a-4c11-84fd-9e35ac886e84",
+              "id": "d71a6ce4-8848-4689-8da0-584735910c06",
               "name": "kross_api_token",
               "type": "string",
               "value": "__KROSS_API_TOKEN__"
             },
             {
-              "id": "8bef40a5-949e-46fe-8c1a-895d8db46e40",
+              "id": "981282e5-6391-4a6a-9f3a-ad8c87b8529e",
               "name": "anthropic_url",
               "type": "string",
               "value": "https://api.proxyapi.ru/anthropic/v1/messages"
@@ -332,7 +332,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({model: $('Настройки — API и вебхук').item.json.claude_model, max_tokens: 1024, system: $('Настройки — API и вебхук').item.json.system_prompt, messages: [{ role: 'user', content: $json.user_message }]}) }}",
+        "jsonBody": "={{ JSON.stringify({model: $('Настройки — API и вебхук').item.json.claude_model || 'claude-sonnet-5-5', max_tokens: 1024, system: $('Настройки — API и вебхук').item.json.system_prompt, messages: [{ role: 'user', content: $json.user_message }]}) }}",
         "options": {
           "timeout": 90000
         }
@@ -546,7 +546,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const s = $('Настройки — API и вебхук').first().json;\nconst items = $input.all();\nconst content = [];\nconst skipped = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const bin = items[i].binary && items[i].binary.photo;\n  if (!bin) continue;\n  const mime = /^image\\/(jpeg|png|gif|webp)$/i.test(bin.mimeType || '') ? bin.mimeType.toLowerCase() : null;\n  if (!mime) { skipped.push(`фото ${i + 1}: формат ${bin.mimeType || 'неизвестен'}`); continue; }\n  const buf = await this.helpers.getBinaryDataBuffer(i, 'photo');\n  if (buf.length > 4.5 * 1024 * 1024) { skipped.push(`фото ${i + 1}: больше 4,5 МБ`); continue; }\n  content.push({ type: 'image', source: { type: 'base64', media_type: mime, data: buf.toString('base64') } });\n}\n\nconst n = content.length;\nconst prompt = `На ${n === 1 ? 'фото' : 'фото (их ' + n + ')'} — один и тот же промышленный компрессор: заводская табличка (шильдик), другие таблички и наклейки, детали или их упаковка. Собери данные со всех фото вместе.\nПравила:\n- Бери только то, что чётко читается. Ничего не додумывай. Если значение не видно, ставь null.\n- Модель и серийный номер переписывай точно, со всеми буквами и знаками. Серийный номер Atlas Copco обычно 3 латинские буквы и 6 цифр (API617978, AII482075, WUX989408). Различай букву I и цифру 1, букву O и цифру 0.\n- Если на разных фото значения расходятся, бери с основной заводской таблички, а расхождение опиши в notes.\n- В part_numbers пиши только номера, нанесённые на саму деталь или её упаковку (фильтр, сепаратор, ремень и т. п.), например 1625 7525 00, 1613872000, 6.4139.0. Номера и коды с заводских табличек компрессора и двигателя (код машины, тип и номер двигателя) в part_numbers не пиши — укажи их в notes.\n- year — год выпуска 4 цифрами. pressure_bar — рабочее давление в барах (если в МПа, умножь на 10).\n- Если ни на одном фото нет читаемой таблички и номеров деталей, поставь readable: false.\nОтвет дай только в виде JSON, без пояснений и без markdown:\n{\"readable\": true, \"brand\": null, \"model\": null, \"serial\": null, \"year\": null,\n \"pressure_bar\": null, \"power_kw\": null, \"capacity\": null, \"part_numbers\": [], \"photos\": [], \"notes\": null}\nВ photos кратко опиши, что на каждом фото по порядку, например \"1: шильда компрессора\", \"2: масляный фильтр, номер 1625 7525 00\".`;\n\nif (!n) content.push({ type: 'text', text: 'Фото не приложены или не подходят по формату.' });\ncontent.push({ type: 'text', text: prompt });\n\nreturn [{ json: {\n  model: s.claude_model,\n  max_tokens: 4000,\n  messages: [{ role: 'user', content }],\n  _skipped: skipped\n} }];"
+        "jsCode": "const s = $('Настройки — API и вебхук').first().json;\nconst items = $input.all();\nconst content = [];\nconst skipped = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const bin = items[i].binary && items[i].binary.photo;\n  if (!bin) continue;\n  const mime = /^image\\/(jpeg|png|gif|webp)$/i.test(bin.mimeType || '') ? bin.mimeType.toLowerCase() : null;\n  if (!mime) { skipped.push(`фото ${i + 1}: формат ${bin.mimeType || 'неизвестен'}`); continue; }\n  const buf = await this.helpers.getBinaryDataBuffer(i, 'photo');\n  if (buf.length > 4.5 * 1024 * 1024) { skipped.push(`фото ${i + 1}: больше 4,5 МБ`); continue; }\n  content.push({ type: 'image', source: { type: 'base64', media_type: mime, data: buf.toString('base64') } });\n}\n\nconst n = content.length;\nconst prompt = `На ${n === 1 ? 'фото' : 'фото (их ' + n + ')'} — один и тот же промышленный компрессор: заводская табличка (шильдик), другие таблички и наклейки, детали или их упаковка. Собери данные со всех фото вместе.\nПравила:\n- Бери только то, что чётко читается. Ничего не додумывай. Если значение не видно, ставь null.\n- Модель и серийный номер переписывай точно, со всеми буквами и знаками. Серийный номер Atlas Copco обычно 3 латинские буквы и 6 цифр (API617978, AII482075, WUX989408). Различай букву I и цифру 1, букву O и цифру 0.\n- Если на разных фото значения расходятся, бери с основной заводской таблички, а расхождение опиши в notes.\n- В part_numbers пиши только номера, нанесённые на саму деталь или её упаковку (фильтр, сепаратор, ремень и т. п.), например 1625 7525 00, 1613872000, 6.4139.0. Номера и коды с заводских табличек компрессора и двигателя (код машины, тип и номер двигателя) в part_numbers не пиши — укажи их в notes.\n- year — год выпуска 4 цифрами. pressure_bar — рабочее давление в барах (если в МПа, умножь на 10).\n- Если ни на одном фото нет читаемой таблички и номеров деталей, поставь readable: false.\nОтвет дай только в виде JSON, без пояснений и без markdown:\n{\"readable\": true, \"brand\": null, \"model\": null, \"serial\": null, \"year\": null,\n \"pressure_bar\": null, \"power_kw\": null, \"capacity\": null, \"part_numbers\": [], \"photos\": [], \"notes\": null}\nВ photos кратко опиши, что на каждом фото по порядку, например \"1: шильда компрессора\", \"2: масляный фильтр, номер 1625 7525 00\".`;\n\nif (!n) content.push({ type: 'text', text: 'Фото не приложены или не подходят по формату.' });\ncontent.push({ type: 'text', text: prompt });\n\nreturn [{ json: {\n  model: s.claude_model || 'claude-sonnet-5-5',\n  max_tokens: 4000,\n  messages: [{ role: 'user', content }],\n  _skipped: skipped\n} }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -957,7 +957,7 @@
           },
           "conditions": [
             {
-              "id": "bc4a226c-adbd-43a6-baf9-765c725b4c68",
+              "id": "00413470-0039-4a51-8ba1-4aa5523a1144",
               "leftValue": "={{ String($('Получить данные заявки').first().json.result.item.ufCrm18TipZayavki ?? '') }}",
               "rightValue": "1584",
               "operator": {
@@ -970,7 +970,7 @@
         },
         "options": {}
       },
-      "id": "7173a787-bac6-4369-9a87-9b51f451e862",
+      "id": "9859a01b-40a6-431f-a6a2-79cd2f7d2ae8",
       "name": "Оборудование?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1004,7 +1004,7 @@
           }
         }
       },
-      "id": "2c4016a4-bc56-4c2f-82ed-b925982319e7",
+      "id": "88cfb6bd-9095-4faf-b227-bfaa5e986e87",
       "name": "Подбор оборудования",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -1022,7 +1022,7 @@
         "jsonBody": "={{ JSON.stringify({ entityTypeId: Number($('Настройки — API и вебхук').item.json.entity_type_id), id: $('Получить данные заявки').first().json.result.item.id, fields: $json.fields || {} }) }}",
         "options": {}
       },
-      "id": "30f56fe1-5a7f-4710-95fc-2a7fb4424f19",
+      "id": "59f80061-1280-42e7-a9c9-145f05cf607a",
       "name": "Запись подбора в Bitrix24",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -1035,7 +1035,7 @@
       "parameters": {
         "jsCode": "const src = $('Получить данные заявки').first().json.result.item;\nconst r = $('Подбор оборудования').first().json || {};\nconst log = r.log || {};\nconst val = v => Array.isArray(v) ? v.join(', ') : (v ?? null);\nreturn [{ json: {\n  item_id: src.id,\n  execution_id: String($execution.id),\n  brand: val(src['ufCrm18_1789567594004']),\n  has_photo: false,\n  path: 'podbor',\n  status: r.action || 'error',\n  comment: [r.version ? `версия ${r.version}` : '', `ответил: ${log.answered_by || '—'}`, `поисков: ${log.searches ?? 0}`,\n            `токены: ${log.tokens_in ?? 0}/${log.tokens_out ?? 0}`, `сек: ${log.sec ?? '—'}`,\n            log.error ? `ошибка: ${log.error}` : ''].filter(Boolean).join('; ')\n} }];"
       },
-      "id": "17e1615f-e410-40f2-8fd6-9f7b71d32d3a",
+      "id": "85133646-6d75-46ea-bdbe-4272339c73e9",
       "name": "Журнал подбора",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1277,7 +1277,7 @@
         1984,
         112
       ],
-      "id": "5e85d0f7-49e6-4793-913c-116e68ad1b54",
+      "id": "5b084373-08d3-45f8-8bc3-5e845381ff23",
       "name": "Запись журнала подбора",
       "credentials": {
         "postgres": {
