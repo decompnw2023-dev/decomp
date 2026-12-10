@@ -201,3 +201,9 @@ def test_request_list_for_manufacturer():
 def test_search_failure_is_technical_not_engineer():
     res = run_podbor(req(), None, cached=[SearchResult(brand="TESTBRAND", data=None, attempts=[{"step": "x", "error": "нет ключа"}])])
     assert res.text.startswith("ОШИБКА ПОИСКА") and "Нужен инженер" not in res.text
+
+
+def test_dryer_prompt_uses_compressor_fad():
+    r = req()
+    pr = build_prompt(r, calculate(r), "TESTBRAND")
+    assert "FAD выбранного компрессора / 0.8" in pr

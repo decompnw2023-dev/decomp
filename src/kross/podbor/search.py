@@ -76,8 +76,10 @@ def build_prompt(req: EquipmentRequest, calc: CalcResult, brand: str) -> str:
         "- циклонный влагоотделитель, предфильтр и коалесцентный фильтр с номиналом ≥ FAD выбранного компрессора;",
     ]
     if calc.dryer_min_m3min:
-        lines.append(f"- осушитель ({'адсорбционный' if calc.air_class and '.2.' in str(calc.air_class.value) else 'рефрижераторный'}) "
-                     f"номиналом ≥ {calc.dryer_min_m3min.value} м³/мин; если в паспорте есть поправочные коэффициенты — запиши их произведение в k_total;")
+        k = round(float(calc.q_req.value) / float(calc.dryer_min_m3min.value), 2)
+        kind = 'адсорбционный' if calc.air_class and '.2.' in str(calc.air_class.value) else 'рефрижераторный'
+        lines.append(f"- осушитель ({kind}; проверь по паспорту, что он действительно {kind}): номинал ≥ FAD выбранного компрессора / {k} "
+                     f"(не меньше {calc.dryer_min_m3min.value} м³/мин); если в паспорте есть поправочные коэффициенты — запиши их произведение в k_total;")
     if carbon:
         lines.append("- угольный фильтр с номиналом ≥ FAD компрессора;")
     else:
