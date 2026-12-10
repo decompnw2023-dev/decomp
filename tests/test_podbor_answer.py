@@ -221,3 +221,9 @@ def test_prices_off_by_default_one_pass():
     res = run_podbor(req(), WebSearcher(transport=transport, env={"ANTHROPIC_API_KEY": "k"}))
     assert len(prompts) == 1
     assert "цены по запросу производителю" in res.text and "ЗАПРОС ЦЕН TESTBRAND" in res.text
+
+
+def test_small_dryer_not_in_request_list():
+    t = run(req(), data(dryer_flow=14, prices=[])).text   # 14 × 0,8 = 11,2 < 12,5
+    assert "- Осушитель — подобрать производителю на ≥ 15,6 м³/мин номинала (TEST-D маловат)" in t
+    assert "- Осушитель TEST-D — 1 шт" not in t

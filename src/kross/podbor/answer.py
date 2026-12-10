@@ -173,9 +173,17 @@ def _price(p: dict, cn: bool) -> str:
     return f"{val}{', ' + extra if extra else ''}, {p['url']}"
 
 
-def request_list(d: dict) -> list[str]:
-    """Позиции станции для запроса цены у производителя: модель и количество (без данных клиента)."""
+def request_list(d: dict, room_temp_c: float | None = None) -> list[str]:
+    """Позиции станции для запроса цены у производителя: модель и количество (без данных клиента).
+    Осушитель, который с поправкой меньше FAD компрессора, не предлагается — вместо него требование к номиналу."""
     out = []
+    small_dryer_need = None
+    comp_fad = _num((d.get("compressor") or {}).get("fad_m3min"))
+    dr = d.get("dryer") or {}
+    if comp_fad and _num(dr.get("flow_m3min")) is not None:
+        k = _num(dr.get("k_total")) or dryer_k_total(room_temp_c if room_temp_c is not None else DEFAULT_ROOM_TEMP_C)
+        if k and _num(dr["flow_m3min"]) * k + 1e-9 < comp_fad:
+            small_dryer_need = comp_fad / k
     comp = d.get("compressor") or {}
     if comp.get("model"):
         n = 2 if (d.get("reserve_compressor") or {}).get("model") == comp.get("model") else 1
@@ -185,6 +193,10 @@ def request_list(d: dict) -> list[str]:
             out.append(f"- Компрессор {res['model']} (резерв) — 1 шт")
     for key, name, param, unit in ITEMS:
         it = d.get(key)
+        if key == "dryer" and small_dryer_need:
+            out.append(f"- Осушитель — подобрать производителю на ≥ {_n(round(small_dryer_need, 1))} м³/мин номинала "
+                       f"({it.get('model')} маловат)")
+            continue
         if it and it.get("model"):
             out.append(f"- {name} {it['model']} — 1 шт")
         elif it is not None or key in ("receiver", "dryer", "prefilter", "coalescing_filter"):
@@ -270,7 +282,7 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         if not (d.get("prices") or []):
             pr = [f"\nЦЕНЫ {c.brand}: поиск цен в интернете выключен или ничего не нашёл — цены по запросу производителю"]
             pr.append(f"\nЗАПРОС ЦЕН {c.brand} (скопировать в запрос производителю)")
-            pr += request_list(d)
+            pr += request_list(d, req.room_temp_c)
             prices.append("\n".join(pr))
             continue
         pr = [f"\nЦЕНЫ {c.brand} — ориентир рынка из интернета, дата обращения {today:%d.%m.%Y}; точная цена — по запросу производителю"]
@@ -285,7 +297,7 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         pr.append(f"Итого подтверждённое РФ: {total}. Без цены: {len(c.no_price)} поз."
                   f"{' (' + ', '.join(c.no_price) + ')' if c.no_price else ''}. Монтаж, обвязка, вентиляция не учтены.")
         pr.append(f"\nЗАПРОС ЦЕН {c.brand} (скопировать в запрос производителю)")
-        pr += request_list(d)
+        pr += request_list(d, req.room_temp_c)
         prices.append("\n".join(pr))
 
     up = upsell(req, calc, checks)
