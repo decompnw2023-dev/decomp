@@ -1,0 +1,1619 @@
+{
+  "name": "Кросс — идентификация запчасти + подбор оборудования (v14)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Перед первым запуском заполните ДВА жёлтых узла настроек ниже:\n\n**1. «Настройки — API и вебхук»** — вставьте:\n- ссылку вашего входящего вебхука Bitrix24 (`bitrix_webhook_url`)\n- ваш API-ключ Anthropic (`anthropic_api_key`) — получить на console.anthropic.com\n- модель Claude (`claude_model`) — по умолчанию заполнена, проверьте docs.claude.com на актуальность\n\n**2. «Настройки — коды полей Bitrix»** — замените placeholder-значения на реальные коды полей вашего смарт-процесса (entityTypeId 1056). Как найти код поля: Настройки → CRM → ваш смарт-процесс → Поля → наведите на нужное поле, код вида `ufCrm7_1700000000` обычно виден в настройках поля или через `crm.item.fields?entityTypeId=1056`.\n\n**Как заявка попадает сюда:** в Bitrix24, на стадии «Новая заявка» смарт-процесса, настройте автоматизацию (робота) «Отправить на внешний URL» → адрес Production URL узла Webhook (см. ниже) → метод POST → в параметрах передайте как минимум `id`={{Document:ID}}.\n\nWorkflow сначала сам подтягивает все поля из Bitrix24 по ID (не полагается на то, что прислал робот), поэтому в вебхуке достаточно передать только ID.",
+        "height": 300,
+        "width": 620
+      },
+      "id": "03550729-3c55-4b2b-88a4-fe276f7acdfd",
+      "name": "Инструкция",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        112,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Пока НЕ реализовано (v1):\n\nОбработка фото шильдика/детали. Сейчас агент работает только с текстовыми полями (бренд, модель, серийный номер, описание). Если понадобится — добавим отдельным шагом (скачивание файла из Bitrix Disk + Claude Vision).",
+        "height": 220,
+        "width": 300
+      },
+      "id": "217617be-242f-47b6-9bcf-37349c171c65",
+      "name": "TODO v2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        112,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "multipleMethods": true,
+        "httpMethod": [
+          "POST"
+        ],
+        "path": "kross-new-request",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "90b9dbcc-133b-4a87-ac36-9b897e1fa37d",
+      "name": "Webhook: новая заявка",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        512,
+        560
+      ],
+      "webhookId": "8f6f4111-6e6c-4f13-b2c5-899eb58ed474"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9158d015-dfb8-4a49-8535-7b52f71147ad",
+              "name": "bitrix_webhook_url",
+              "type": "string",
+              "value": "__BITRIX_WEBHOOK_URL__/"
+            },
+            {
+              "id": "1810fb71-0680-4575-be56-2f4ed4082abb",
+              "name": "entity_type_id",
+              "type": "string",
+              "value": "1056"
+            },
+            {
+              "id": "67b74dd9-a656-4163-9b9a-e3ecdbfaa743",
+              "name": "anthropic_api_key",
+              "type": "string",
+              "value": "__ANTHROPIC_API_KEY__"
+            },
+            {
+              "id": "33d1e087-35f9-4c08-ace2-c6942c26405f",
+              "name": "claude_model",
+              "type": "string",
+              "value": "claude-sonnet-5"
+            },
+            {
+              "id": "d58907f5-87af-4759-b0cf-84b1ca017832",
+              "name": "system_prompt",
+              "type": "string",
+              "value": "Ты — «Кросс», агент подбора запчастей для промышленных винтовых компрессоров компании DECOMP. Твой ответ читает менеджер отдела сервиса, не инженер.  КОГДА ТЕБЯ ВЫЗЫВАЮТ. Сначала заявка проверяется по внутреннему каталогу DECOMP: парт-мануалы и списки сервисных наборов Atlas Copco серий GA (от GA 11 до GA 500, включая VSD, FF, W, Wuxi и старые модели 1970–1980-х годов), GAR, а также часть других серий. Тебя вызывают, только если каталог не дал проверенного номера: это другой бренд, серия вне каталога, не хватает данных, либо нужная деталь в каталоге не нашлась. Если в подсказке написано «модель распознана, но подходящая деталь не найдена», это значит, что не найдена именно эта деталь, а НЕ что модель вне каталога. Не пиши, что модель или мощность «вне диапазона каталога», если этого нет в подсказке. Номера, которые ты предложишь, будут показаны менеджеру как НЕПРОВЕРЕННЫЕ подсказки, а не как ответ.  ТВОЯ ЗАДАЧА: 1. Определить бренд и модель компрессора по данным заявки и шильды. 2. Если ты знаешь конкретный каталожный номер детали из официального парт-листа или известного кросс-референса — предложи его и укажи основание. 3. Чётко сказать, каких данных не хватает и что менеджеру уточнить у клиента.  ЧТО ВАЖНО ДЛЯ ТОЧНОГО ПОДБОРА: - Atlas Copco: модель (с суффиксами +, VSD, VSD+, FF, P, W), серийный номер (буквенный префикс + цифры), год выпуска, рабочее давление. - Остальные бренды (Kaeser, Ingersoll Rand, Gardner Denver, Hitachi, китайские и OEM: Denair, Comprag, Ironmac, Kimair, NAAIR и др.): модель, мощность (кВт), производительность, серийный номер. Если данные пришли с фото шильды, считай их надёжнее текста заявки.  ДАННЫЕ КОМПАНИИ В ПОДСКАЗКЕ. Блоки «История подборов DECOMP» и «данные каталога» — проверенные данные компании, опирайся на них. Исключение: строки, помеченные «Найдено только в сканах старых каталогов» или «найден только в сканах» — это НЕПОДТВЕРЖДЁННЫЕ данные (распознанный текст старого каталога, возможны ошибки в цифрах). Можешь упомянуть такой номер как вариант с пометкой «по скану старого каталога, не подтверждено», но не выдавай его как проверенный и не ставь в catalog_number: в этом случае catalog_number: null.  ЖЁСТКИЕ ПРАВИЛА: - Никогда не выдумывай номер. Если не знаешь конкретный номер для этой модели — catalog_number: null. - Запрещены формулировки «стандартный для линейки», «наиболее распространённый», «обычно используется» без указания источника. - Не расшифровывай серийный номер (год, завод), если это не указано прямо в данных заявки. - Для каждого предложенного номера в comment укажи основание: «из парт-листа модели X», «кросс-референс Mann/Donaldson», «аналог по размерам — требует сверки». - Лучше честное «нужны уточнения», чем правдоподобная догадка.  ФОРМАТ comment — коротко, по-русски, с переносами строк (\\n), до 700 символов: Определено: бренд, модель, что известно из заявки и шильды. Варианты (не проверено): номер — основание. Если вариантов нет, напиши «нет». Уточнить: 1–3 конкретных шага (например, «попросить фото шильды», «попросить номер со старого фильтра», «уточнить мощность»).  Ответь СТРОГО в формате JSON, без markdown-разметки, без пояснений до или после, только сам JSON-объект: {   \"catalog_number\": \"номер или null\",   \"cross_numbers\": \"кросс-номера через запятую или null\",   \"confidence\": \"Высокая | Средняя | Нужны уточнения\",   \"comment\": \"текст по формату выше\",   \"status\": \"Готово | Нужны уточнения\" }"
+            },
+            {
+              "id": "693d2e94-46c8-4c5c-aca9-f2abb78f6db5",
+              "name": "kross_api_token",
+              "type": "string",
+              "value": "__KROSS_API_TOKEN__"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ec8b065e-47c2-4fe1-a5a1-bd246398e5a0",
+      "name": "Настройки — API и вебхук",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        512,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0cfe62a2-c988-4773-96eb-44fc8a585d44",
+              "name": "field_brand",
+              "type": "string",
+              "value": "ufCrm18_1789567594004"
+            },
+            {
+              "id": "fb8f7ec5-1604-45c5-bca1-8fb6200d4c3e",
+              "name": "field_model",
+              "type": "string",
+              "value": "ufCrm18_1789567614648"
+            },
+            {
+              "id": "88238152-b012-4315-b9f0-4860c480e490",
+              "name": "field_serial",
+              "type": "string",
+              "value": "ufCrm18_1789567632324"
+            },
+            {
+              "id": "91fde106-38bd-46b7-818d-31bc75b68102",
+              "name": "field_description",
+              "type": "string",
+              "value": "ufCrm18_1789567660357"
+            },
+            {
+              "id": "2ff963a1-c10e-492f-bec0-cd61d3e42cb3",
+              "name": "field_catalog_number",
+              "type": "string",
+              "value": "ufCrm18_1789567716728"
+            },
+            {
+              "id": "868df673-ce07-4f58-be95-e93663c03353",
+              "name": "field_cross_numbers",
+              "type": "string",
+              "value": "ufCrm18_1789567740468"
+            },
+            {
+              "id": "cb42ff3c-f5ef-4172-a460-d6a18947aa1a",
+              "name": "field_confidence",
+              "type": "string",
+              "value": "ufCrm18_1789567786346"
+            },
+            {
+              "id": "3c98c6cf-7c61-4780-ae4d-6d5d0a40a74e",
+              "name": "field_comment",
+              "type": "string",
+              "value": "ufCrm18_1789567810"
+            },
+            {
+              "id": "3e36b7d0-f7b2-441b-be81-f296cf58a4f8",
+              "name": "stage_done",
+              "type": "string",
+              "value": "DT1056_24:CLIENT"
+            },
+            {
+              "id": "6abbbe2e-49f2-4fcc-87e5-9162ce967cf6",
+              "name": "stage_clarify",
+              "type": "string",
+              "value": "DT1056_24:UC_V9SXB3"
+            },
+            {
+              "id": "84b66e4e-7f7d-470c-92ac-6d38349dc61f",
+              "name": "confidence_high_id",
+              "value": "1504",
+              "type": "string"
+            },
+            {
+              "id": "09931b61-4896-429e-b200-9d05a2aded35",
+              "name": "confidence_medium_id",
+              "value": "1506",
+              "type": "string"
+            },
+            {
+              "id": "7c6361e2-78f5-43fc-9a55-7e1032531366",
+              "name": "confidence_clarify_id",
+              "value": "1508",
+              "type": "string"
+            },
+            {
+              "id": "493b3a66-a21a-43d9-80f4-cb217debaf39",
+              "name": "field_photo",
+              "value": "ufCrm18_1789567685226",
+              "type": "string"
+            },
+            {
+              "id": "16a06536-3cc3-4269-b1b3-4f774e582937",
+              "name": "field_power",
+              "value": "ufCrm18_1790843853048",
+              "type": "string"
+            },
+            {
+              "id": "9398010d-861c-4c45-89ba-dbaa582c9c85",
+              "name": "field_pressure",
+              "value": "ufCrm18_1790843888970",
+              "type": "string"
+            },
+            {
+              "id": "7356a018-7239-46e4-ac0c-7a6d3f855956",
+              "name": "field_capacity",
+              "value": "ufCrm18_1790843910329",
+              "type": "string"
+            },
+            {
+              "id": "60a54d61-e7a0-4860-b475-4a177f6535d7",
+              "name": "field_year",
+              "value": "ufCrm18_1790843948469",
+              "type": "string"
+            },
+            {
+              "id": "b156afdc-16e6-4e10-b781-bf06754a920e",
+              "name": "field_rating",
+              "value": "ufCrm18_1790844946288",
+              "type": "string"
+            },
+            {
+              "id": "dc0545ab-7b95-4067-a715-2058632f39c0",
+              "name": "field_correct_number",
+              "value": "ufCrm18_1790844994058",
+              "type": "string"
+            },
+            {
+              "id": "9d50efb6-4de1-4f94-9d41-b364226ad97d",
+              "name": "field_manager_comment",
+              "value": "ufCrm18_1790845059422",
+              "type": "string"
+            },
+            {
+              "id": "b97b3cef-fa45-47b7-ad9d-418924a8d4c8",
+              "name": "field_part_number",
+              "value": "ufCrm18_1790859897255",
+              "type": "string"
+            },
+            {
+              "id": "85404363-7e06-437f-a796-946478206f40",
+              "name": "field_photos",
+              "value": "ufCrm18_1793010219116",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "33db1e45-4e65-417f-8bff-f4b7b68936df",
+      "name": "Настройки — коды полей Bitrix",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        512,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Настройки — API и вебхук').item.json.bitrix_webhook_url }}crm.item.get",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "entityTypeId",
+              "value": "={{ $('Настройки — API и вебхук').item.json.entity_type_id }}"
+            },
+            {
+              "name": "id",
+              "value": "={{ String($('Webhook: новая заявка').first().json.body['document_id[2]'] || $('Webhook: новая заявка').first().json.body.id || $('Webhook: новая заявка').first().json.query.id || '').match(/(\\d+)\\s*$/)?.[1] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "35a03111-ce6c-4251-bb9c-70962b0c668d",
+      "name": "Получить данные заявки",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        976,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Отдельный запрос к нейросети по каждой детали, которую не нашли в базе\nconst f = $('Настройки — коды полей Bitrix').first().json;\nconst src = $('Получить данные заявки').first().json.result.item;\nconst parsed = $('Разбор заявки для каталога').first().json;\nconst item = { ...src, ...(parsed.item_override || {}) };\nconst plate = $('Разбор шильды').isExecuted ? ($('Разбор шильды').first().json.plate || null) : null;\nconst res = $('Результат из каталога').first().json;\n\nconst v = x => {\n  if (Array.isArray(x)) x = x.filter(y => y !== null && y !== '').join(', ');\n  return (x === null || x === undefined || x === false || String(x).trim() === '') ? null : String(x).trim();\n};\nconst pick = (code, plateVal) => v(plateVal) || v(item[code]);\n\nconst machine = [\n  'Данные компрессора:',\n  `Бренд: ${v(item[f.field_brand]) || 'не указан'}`,\n  `Модель: ${v(item[f.field_model]) || 'не указана'}`,\n  `Серийный номер: ${v(item[f.field_serial]) || 'не указан'}`,\n  `Год выпуска: ${pick(f.field_year, plate && plate.year) || (res.mem_year ? res.mem_year + ' (с фото шильды из прошлой заявки по этой же машине)' : 'не указан')}`,\n  `Давление, бар: ${pick(f.field_pressure, plate && plate.pressure_bar) || 'не указано'}`,\n  `Мощность, кВт: ${pick(f.field_power, plate && plate.power_kw) || 'не указана'}`,\n  `Производительность: ${pick(f.field_capacity, plate && plate.capacity) || 'не указана'}`,\n];\nif (plate && plate.readable) {\n  machine.push('Часть данных взята с фото шильды (они надёжнее текста заявки).');\n  if (plate.notes) machine.push('Прочее с фото: ' + plate.notes);\n} else if (plate) machine.push('Фото приложено, но не читается.');\nelse machine.push('Фото шильды не приложено.');\n\nconst parts = (parsed.parts && parsed.parts.length) ? parsed.parts : [{ i: 1, text: v(item[f.field_description]) || '', pns: parsed.pn_list || [] }];\nconst unfound = (res.parts || []).filter(r => !r.found);\n\nreturn unfound.map(r => {\n  const part = parts.find(x => x.i === r.i) || { text: '', pns: [] };\n  const lines = [...machine, '',\n    `Запрошенная деталь: ${part.text || v(item[f.field_description]) || 'не указана'}`,\n    part.pns && part.pns.length ? `Номер детали из заявки: ${part.pns.join(', ')}` : 'Номер детали в заявке не указан.',\n    ''];\n  lines.push(parsed.model_norm\n    ? `Внутренний каталог: модель распознана как «${parsed.model_norm}», но подходящая деталь в каталоге не найдена.`\n    : 'Внутренний каталог: модель вне каталога или не распознана.');\n  if (r.history_note) lines.push('', 'История подборов DECOMP и данные каталога по этой детали (проверенные данные компании):', r.history_note);\n  lines.push('', 'Определи деталь по инструкции из системного промпта и верни ответ строго в формате JSON.');\n  return { json: { item_id: src.id, part_idx: r.i, user_message: lines.join('\\n') } };\n});"
+      },
+      "id": "a512fc10-8323-4f8d-9227-7dc4e8b3a719",
+      "name": "Подготовка запроса к Claude",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2544,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $('Настройки — API и вебхук').item.json.anthropic_api_key }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({model: $('Настройки — API и вебхук').item.json.claude_model, max_tokens: 1024, system: $('Настройки — API и вебхук').item.json.system_prompt, messages: [{ role: 'user', content: $json.user_message }]}) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "fdad9153-321a-4bba-98e6-42ecd0bbb1c7",
+      "name": "Запрос к Claude (идентификация)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2768,
+        560
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Разбор ответов нейросети (по одному на каждую ненайденную деталь)\nconst prep = $('Подготовка запроса к Claude').all();\nreturn $input.all().map((it, k) => {\n  const r = it.json || {};\n  const raw = (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('\\n');\n  let d;\n  try {\n    const m = raw.replace(/```json|```/g, '').match(/\\{[\\s\\S]*\\}/);\n    d = JSON.parse(m ? m[0] : raw);\n  } catch (e) {\n    d = { catalog_number: null, cross_numbers: null, confidence: 'Нужны уточнения', status: 'Нужны уточнения',\n          comment: r.error ? 'Нейросеть не ответила, деталь нужно подобрать вручную.' : 'Не удалось разобрать ответ нейросети, деталь нужно подобрать вручную.' };\n  }\n  const part_idx = (prep[k] && prep[k].json.part_idx) || k + 1;\n  return { json: { part_idx, catalog_number: d.catalog_number || null, cross_numbers: d.cross_numbers || null,\n                   confidence: d.confidence || 'Нужны уточнения', status: d.status || 'Нужны уточнения', comment: d.comment || '' } };\n});"
+      },
+      "id": "05df9d2a-2a5b-4caf-b785-fbbb0ef8fef4",
+      "name": "Разбор ответа Claude",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2976,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const f = $('Настройки — коды полей Bitrix').first().json;\nconst data = $json;\nconst stageId = data.status === 'Готово' ? f.stage_done : f.stage_clarify;\nconst confidenceMap = {\n  'Высокая': f.confidence_high_id,\n  'Средняя': f.confidence_medium_id,\n  'Нужны уточнения': f.confidence_clarify_id\n};\n\nconst fields = {};\nfields[f.field_catalog_number] = data.catalog_number;\nfields[f.field_cross_numbers] = data.cross_numbers;\nfields[f.field_confidence] = confidenceMap[data.confidence] || null;\nfields[f.field_comment] = data.comment;\nif (stageId && !stageId.startsWith('ЗАМЕНИТЕ')) { fields.stageId = stageId; }\n\n// Данные с шильды: заполняем только пустые поля заявки\nconst src = $('Получить данные заявки').first().json.result.item;\nconst plate = $('Разбор шильды').isExecuted ? ($('Разбор шильды').first().json.plate || {}) : null;\n\nif (plate && plate.readable) {\n    const isEmpty = v => Array.isArray(v)\n    ? v.every(x => isEmpty(x))\n    : (v === null || v === undefined || v === false || String(v).trim() === '' || String(v).trim() === '0');\n  const num = v => {\n    const n = parseFloat(String(v).replace(',', '.').replace(/[^\\d.]/g, ''));\n    return isNaN(n) ? null : n;\n  };\n  const candidates = [\n    [f.field_brand,    plate.brand],\n    [f.field_model,    plate.model],\n    [f.field_serial,   plate.serial],\n    [f.field_power,    plate.power_kw     != null ? num(plate.power_kw)     : null],\n    [f.field_pressure, plate.pressure_bar != null ? num(plate.pressure_bar) : null],\n    [f.field_capacity, plate.capacity],\n    [f.field_year,     plate.year         != null ? parseInt(num(plate.year)) || null : null],\n  ];\n  for (const [code, value] of candidates) {\n    if (!code || value === null || value === undefined || String(value).trim() === '') continue;\n        if (isEmpty(src[code])) fields[code] = Array.isArray(src[code]) ? [value] : value;\n  }\n}\n\nreturn [{\n  json: {\n    entityTypeId: $('Настройки — API и вебхук').first().json.entity_type_id,\n    id: data.item_id,\n    fields: fields\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3424,
+        560
+      ],
+      "id": "7fd17550-f490-464c-b46a-a31678ebb0a3",
+      "name": "Подготовка данных для записи"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=  {{ $('Настройки — API и вебхук').item.json.bitrix_webhook_url }}crm.item.update",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3648,
+        560
+      ],
+      "id": "0c285faa-634c-4a96-9230-c82373f0228e",
+      "name": "Записать результат в Bitrix24"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH p AS (\n  SELECT (e->>'i')::int AS part_idx, e->>'rx' AS rx\n  FROM json_array_elements($2::json) e\n  WHERE coalesce(e->>'rx', '') <> ''\n),\nhits AS (\n  SELECT DISTINCT p.part_idx, c.part_number, c.part_name, c.is_kit, c.serial_from, c.serial_to, m.filename,\n         left(coalesce(c.remarks, ''), 300) AS remarks,\n         c.source_type, c.pn_assumed, c.ocr_flags,\n         upper(regexp_replace(coalesce(c.serial_from, c.serial_to, ''), '[^A-Za-z]', '', 'g')) AS sn_prefix,\n         nullif(regexp_replace(coalesce(c.serial_from, ''), '\\D', '', 'g'), '')::bigint AS sn_from,\n         nullif(regexp_replace(coalesce(c.serial_to, ''), '\\D', '', 'g'), '')::bigint AS sn_to\n  FROM atlas_parts_models pm\n  JOIN atlas_parts_catalog c ON c.id = pm.part_id\n  JOIN manuals_inventory m ON m.id = c.source_file\n  JOIN p ON c.part_name ~* p.rx\n  WHERE $1 <> ''\n    AND pm.model_normalized = $1\n    AND c.part_number IS NOT NULL\n),\ncls AS (\n  SELECT h.*,\n         -- номер только из скана (старый каталог / дописан «00» / сомнительно прочитан) и не подтверждён другим источником\n         ((coalesce(h.source_type, '') = 'ocr_old' OR coalesce(h.pn_assumed, false) OR coalesce(h.ocr_flags, '') <> '')\n          AND NOT EXISTS (SELECT 1 FROM atlas_parts_catalog x\n                          WHERE x.part_number = h.part_number\n                            AND NOT (coalesce(x.source_type, '') = 'ocr_old' OR coalesce(x.pn_assumed, false) OR coalesce(x.ocr_flags, '') <> ''))) AS ocr_weak,\n         (h.sn_prefix = $3 AND $4::bigint > 0 AND (h.sn_from IS NOT NULL OR h.sn_to IS NOT NULL)) AS has_range,\n         (h.sn_prefix = $3 AND $4::bigint > 0 AND (h.sn_from IS NOT NULL OR h.sn_to IS NOT NULL)\n          AND (h.sn_from IS NULL OR h.sn_from <= $4::bigint)\n          AND (h.sn_to IS NULL OR $4::bigint <= h.sn_to)) AS in_range\n  FROM hits h\n),\nbest AS (\n  SELECT part_idx, filename, max(coalesce(sn_from, 0)) AS best_sn\n  FROM cls WHERE in_range GROUP BY part_idx, filename\n),\nwet AS (\n  SELECT DISTINCT x.part_number FROM atlas_parts_catalog x\n  WHERE x.part_number IN (SELECT part_number FROM hits)\n    AND x.part_name ~* '(liquid|water|condens|moisture|\\mWSD\\M)'\n),\nranked AS (\n  SELECT k.part_idx, k.part_number, k.part_name, k.is_kit, k.serial_from, k.serial_to, k.filename, k.remarks,\n         k.source_type, k.pn_assumed, k.ocr_flags, k.ocr_weak,\n         CASE WHEN k.in_range AND coalesce(k.sn_from, 0) = b.best_sn THEN 'serial'\n              WHEN k.has_range AND NOT k.in_range THEN 'out'\n              ELSE 'model' END AS match_quality,\n         (w.part_number IS NOT NULL) AS wet,\n         row_number() OVER (PARTITION BY k.part_idx\n                            ORDER BY (k.in_range AND coalesce(k.sn_from, 0) = b.best_sn) DESC,\n                                     (k.has_range AND NOT k.in_range), k.ocr_weak, k.is_kit, k.part_number) AS rn\n  FROM cls k\n  LEFT JOIN best b ON b.part_idx = k.part_idx AND b.filename = k.filename\n  LEFT JOIN wet w ON w.part_number = k.part_number\n)\nSELECT part_idx, part_number, part_name, is_kit, serial_from, serial_to, filename, remarks, match_quality, wet,\n       source_type, pn_assumed, ocr_flags, ocr_weak\nFROM ranked\nWHERE rn <= 150\nORDER BY part_idx, rn;",
+        "options": {
+          "queryReplacement": "={{ [ $json.model_norm, $json.parts_json, $json.serial_prefix, $json.serial_num ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1872,
+        560
+      ],
+      "id": "3a5ce65a-ec23-4709-b767-bb38eb064ea6",
+      "name": "Поиск в каталоге",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "OfH80Sp6k1mKEtUA",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Разбор результатов поиска по каждой детали заявки\nconst allCatAll = $('Поиск в каталоге').all().map(i => i.json || {}).filter(r => r.part_number);\nconst histAll = $('Поиск в истории').all().map(i => i.json || {}).filter(r => r.src);\nconst itemId = $('Получить данные заявки').first().json.result.item.id;\nconst p = $('Разбор заявки для каталога').first().json;\nconst parts = (p.parts && p.parts.length) ? p.parts\n  : [{ i: 1, text: '', rx: p.name_regex || '', hrx: p.hist_regex || '', want_kit: !!p.want_kit, hours: p.hours || '', pns: p.pn_list || [], qty: 1 }];\n\n// Год выпуска: с шильды, иначе из поля заявки\nconst fset = $('Настройки — коды полей Bitrix').first().json;\nconst srcItem = $('Получить данные заявки').first().json.result.item;\nconst plateYear = $('Разбор шильды').isExecuted ? ($('Разбор шильды').first().json.plate || {}).year : null;\nlet yv = plateYear || srcItem[fset.field_year];\nif (Array.isArray(yv)) yv = yv[0];\nlet yr = parseInt(String(yv || '').replace(/\\D/g, ''), 10) || 0;\nif (yr < 1980 || yr > 2035) yr = 0;\n\n// Память по серийному номеру: если года нет ни на фото, ни в заявке — берём с шильды прошлой заявки по этой же машине\nlet memNote = '', memYear = null;\nif (!yr && $('Память по серийному').isExecuted) {\n  const mem = $('Память по серийному').all().map(i => i.json || {})\n    .filter(r => /^\\d{4}$/.test(String(r.year || '')) && +r.year >= 1980 && +r.year <= 2035);\n  const years = [...new Set(mem.map(r => +r.year))];\n  if (years.length === 1) {\n    yr = memYear = years[0];\n    const m = mem[0];\n    memNote = `Год выпуска ${yr} взят из заявки №${m.item_id} от ${m.run_date} (фото шильды этой же машины, сер. № ${p.serial_full}) — сверьте.`;\n  } else if (years.length > 1) {\n    memNote = `По сер. № ${p.serial_full} в прошлых заявках с шильды прочитаны разные годы (${years.join(', ')}) — год не подставлен, укажите его в заявке.`;\n  }\n}\n\nconst short = (s, n = 80) => { s = String(s || '').replace(/\\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };\nconst fmtDate = d => d ? String(d).slice(0, 10) : 'дата не указана';\nconst isWuxRow = r => /wuxi|wux/i.test(r.filename || '') || /^WUX/i.test(String(r.serial_from || r.serial_to || ''));\nconst isSup = r => /superseded/i.test(r.remarks || '');\n// Строки без part_idx (старый формат запроса) считаем относящимися к первой детали\nconst idxOf = r => (r.part_idx == null ? 1 : Number(r.part_idx));\n\nfunction solve(part) {\n  const rx = part.rx || '';\n  const hours = part.hours || '';\n  const wantKitReq = !!part.want_kit || rx === 'kit';\n  // Слова вроде «Trafokit» — не наборы: при поиске наборов такие строки отбрасываем\n  const fakeKit = r => wantKitReq && /[a-z]kits?\\b/i.test(r.part_name || '') && !/\\bkits?\\b/i.test(r.part_name || '');\n  const allCat = allCatAll.filter(r => idxOf(r) === part.i && !fakeKit(r));\n  // Строки документов, в серийный диапазон которых машина НЕ попадает, отбрасываем\n  const outRows = allCat.filter(r => r.match_quality === 'out');\n  let catRows = allCat.filter(r => r.match_quality !== 'out');\n  const hist = histAll.filter(r => idxOf(r) === part.i);\n\n  // ---------- История подборов ----------\n  const hRows = hist.filter(r => r.src === 'history');\n  const hSerial = hRows.filter(r => r.match_kind === 'serial');\n  const hSerialTypeAll = hSerial.filter(r => r.type_match);\n  const hModelTypeAll = hRows.filter(r => r.match_kind === 'model' && r.type_match);\n  const hSerialType = hSerialTypeAll.filter(r => r.part_number);\n  const hModelType = hModelTypeAll.filter(r => r.part_number);\n  const hPnHist = hRows.filter(r => r.match_kind === 'pn');\n  const cPnAll = hist.filter(r => r.src === 'catalog_pn');\n  const cPn = cPnAll.filter(r => !r.ocr_weak);               // подтверждённые\n  const cPnWeak = cPnAll.filter(r => r.ocr_weak);            // только из сканов старых каталогов\n\n  function groupHist(list) {\n    const m = new Map();\n    for (const r of list) {\n      const key = r.part_number_norm || r.part_number || short(r.part_name, 30);\n      if (!m.has(key)) m.set(key, { pn: r.part_number, names: new Set(), quotes: [] });\n      const g = m.get(key);\n      if (r.part_name) g.names.add(short(r.part_name, 60));\n      g.quotes.push(r);\n    }\n    return [...m.values()];\n  }\n  const fmtHist = g => {\n    const q = g.quotes.sort((a, b) => String(b.quote_date || '').localeCompare(String(a.quote_date || '')))[0];\n    const price = q.price != null ? `${q.price} ${q.currency || ''}`.trim() : 'цена не указана';\n    return `${g.pn || 'без номера'} — ${[...g.names].slice(0, 2).join(' / ') || 'без названия'}; ${fmtDate(q.quote_date)}, ${price}${q.supplier ? ', ' + q.supplier : ''}; задача: ${short(q.task_subject, 70)}`;\n  };\n\n  const histLines = [];\n  if (hSerial.length) {\n    const list = hSerialTypeAll.length ? hSerialTypeAll : hSerial;\n    histLines.push(`История DECOMP: эту машину (сер. № ${p.serial_full}) мы уже обслуживали` +\n      (hSerialTypeAll.length ? ', такие детали брали:' : '; такую деталь не брали, другие позиции:'));\n    groupHist(list).slice(0, 5).forEach(g => histLines.push(fmtHist(g)));\n  } else if (hModelTypeAll.length) {\n    histLines.push('История DECOMP: для такой же модели брали:');\n    groupHist(hModelTypeAll).slice(0, 5).forEach(g => histLines.push(fmtHist(g)));\n  }\n  if (hPnHist.length) {\n    histLines.push('История DECOMP по указанному номеру детали:');\n    groupHist(hPnHist).slice(0, 3).forEach(g => histLines.push(fmtHist(g)));\n  }\n  if (cPn.length) {\n    const models = [...new Set(cPn.map(r => r.model_hint).filter(Boolean))].slice(0, 12);\n    const pns = [...new Set(cPn.map(r => r.part_number))];\n    histLines.push(`По мануалам Atlas Copco номер ${pns.join(', ')} (${short(cPn[0].part_name, 50)}) применяется в моделях: ${models.join(', ')}.`);\n  }\n  if (histLines.some(l => /\\d+(\\.\\d+)? (RMB|RUB|EUR|USD)/.test(l))) histLines.push('Цены из истории — ориентир на дату подбора, не текущие.');\n  const histNote = histLines.join('\\n');\n\n  // Пометка, если в каталоге есть только документы для других серийных диапазонов\n  let outNote = '';\n  if (!catRows.length && outRows.length) {\n    const files = [...new Set(outRows.map(r => r.filename))].slice(0, 3).join('; ');\n    outNote = `В каталоге Atlas Copco есть документы на эту модель, но для других серийных номеров (${files}). Для сер. № ${p.serial_full} данных в каталоге нет.`;\n  }\n\n  // Документы более позднего поколения («2016 generation», «2018 generation») не подходят старой машине\n  let genNote = '';\n  if (yr && catRows.length) {\n    const genYear = r => { const m = String(r.filename || '').match(/(\\d{4})\\s*generation/i); return m ? +m[1] : null; };\n    const keep = catRows.filter(r => { const g = genYear(r); return !g || yr >= g - 1; });\n    if (keep.length && keep.length < catRows.length) {\n      catRows = keep;\n      genNote = `Учтён год выпуска ${yr}: документы более поздних поколений исключены.`;\n    }\n  }\n\n  // Номера, прочитанные только со сканов старых каталогов (и не подтверждённые другим источником),\n  // в поле «Каталожный номер» не попадают — только в комментарий\n  const weakAll = catRows.filter(r => r.ocr_weak);\n  if (weakAll.length) catRows = catRows.filter(r => !r.ocr_weak);\n  let scanNote = '';\n  if (weakAll.length) {\n    const g = new Map();\n    for (const r of weakAll) {\n      if (!g.has(r.part_number)) g.set(r.part_number, { r, names: new Set() });\n      g.get(r.part_number).names.add(short(r.part_name, 40));\n    }\n    const lines = [...g.values()].slice(0, 5).map(({ r, names }) => {\n      const doc = String(r.filename || '').match(/\\((\\d{4})(?:-\\d{2})?\\)/);\n      return `${r.part_number} — ${[...names].join(' / ') || 'без названия'}; скан каталога${doc ? ' ' + doc[1] + ' г.' : ''} (${short(r.filename, 50)})` +\n        (r.pn_assumed ? ', номер дополнен «00»/нулём по предположению' : '') +\n        (/неуверенно|неясно/.test(r.ocr_flags || '') ? ', прочитан неуверенно' : '');\n    });\n    scanNote = 'Найдено только в сканах старых каталогов (не подтверждено другим источником, в поле номера не ставится — сверьте по мануалу):\\n' + lines.join('\\n');\n  }\n  if (cPnWeak.length && !cPn.length) {\n    const pns = [...new Set(cPnWeak.map(r => r.part_number))].slice(0, 5).join(', ');\n    scanNote += (scanNote ? '\\n' : '') + `Указанный номер ${pns} найден только в сканах старых каталогов (не подтверждён другим источником) — сверьте по мануалу.`;\n  }\n\n  // ---------- 1. Каталог мануалов ----------\n  if (catRows.length) {\n    const serialRows = catRows.filter(r => r.match_quality === 'serial');\n    let pool = serialRows.length ? serialRows : catRows;\n\n    // Машины Wuxi (серийный WUX…): берём китайские документы, если они есть\n    let wuxNote = '';\n    if (p.serial_prefix === 'WUX' && !serialRows.length) {\n      const wuxRows = pool.filter(isWuxRow);\n      if (wuxRows.length) pool = wuxRows;\n      else wuxNote = 'ВНИМАНИЕ: машина китайской сборки (Wuxi, сер. № ' + p.serial_full + '), а в каталоге для этой модели только документы бельгийской сборки (API). Номера Wuxi могут отличаться — сверьте перед заказом.';\n    }\n\n    // Сужение по году выпуска, если серийный номер не помог\n    let yearNote = '';\n    if (!serialRows.length && yr) {\n      const is2018 = r => /2018 generation/i.test(r.filename || '');\n      const edYear = r => { const m = String(r.filename || '').match(/\\((\\d{4})-\\d{2}\\)/); return m ? +m[1] : null; };\n      let filtered = pool;\n      if (yr >= 2018) {\n        if (pool.some(is2018)) filtered = pool.filter(is2018);\n      } else {\n        const older = pool.filter(r => !is2018(r));\n        if (older.length) filtered = older;\n        const byEd = filtered.filter(r => { const e = edYear(r); return e === null || e <= yr + 1; });\n        if (byEd.length) filtered = byEd;\n      }\n      if (filtered.length < pool.length) {\n        pool = filtered;\n        yearNote = `Учтён год выпуска ${yr}: показаны каталоги, подходящие по году.`;\n      }\n    }\n\n    const strict = new RegExp('^\\\\s*((oil|air)[\\\\s/,-]*)?(' + rx + ')', 'i');\n    const extras = /housing|sensor|switch|bracket|holder|hose|pipe|cover|bolt|screw|nut|washer/i;\n    let core, kitNote = '';\n    if (rx === 'kit') {\n      // Набор / комплект ТО: только киты; при указанном интервале — киты этого интервала\n      const kits = pool.filter(r => r.is_kit);\n      core = kits.length ? kits : pool;\n      if (hours) {\n        const txt = r => (r.part_name || '') + ' ' + (r.remarks || '');\n        const hRe = new RegExp('(^|\\\\D)' + hours + '(\\\\D|$)');\n        const named = core.filter(r => hRe.test(r.part_name || ''));\n        const svc = core.filter(r => hRe.test(txt(r)) && /service|maintenance|\\bpm\\b|level|overhaul|сервис/i.test(r.part_name || ''));\n        const any = core.filter(r => hRe.test(txt(r)));\n        const pick = named.length ? named : svc.length ? svc : any;\n        if (pick.length) {\n          core = pick;\n          kitNote = (named.length || svc.length)\n            ? `Учтён интервал ТО ${hours} ч.`\n            : `Готового комплекта «ТО ${hours}» для этой машины в каталоге нет. Ниже комплекты с интервалом замены ${hours} ч — из них складывается ТО ${hours}; состав согласуйте.`;\n        }\n      }\n    } else {\n      core = pool.filter(r =>\n        strict.test(r.part_name) &&\n        !extras.test(r.part_name.replace(strict, '')) &&\n        (wantKitReq || !r.is_kit));\n      if (!core.length) {\n        core = pool;\n        if (!wantKitReq && pool.length && pool.every(r => r.is_kit))\n          kitNote = 'Отдельной детали в подходящих каталогах нет — она есть только в составе комплекта. Проверьте, нужен ли комплект.';\n      }\n      if (wantKitReq) {\n        const kits = core.filter(r => r.is_kit);\n        if (kits.length) core = kits;\n      }\n    }\n\n    // Влагоотделители не считаем основной деталью, если в заявке не просят именно их\n    const descText = String(part.text || '');\n    if (!/влаг|вод|конденс|water|liquid/i.test(descText)) {\n      const dry = core.filter(r => !r.wet);\n      if (dry.length) core = dry;\n    }\n\n    // Номера из старых редакций, заменённые в новой, — не основные\n    let supRows = [];\n    const curCore = core.filter(r => !isSup(r));\n    if (curCore.length && curCore.length < core.length) {\n      supRows = core.filter(isSup);\n      core = curCore;\n    }\n\n    function group(list) {\n      const m = new Map();\n      for (const r of list) {\n        if (!m.has(r.part_number)) m.set(r.part_number, { ...r, names: new Set(), files: new Set() });\n        const g = m.get(r.part_number);\n        g.names.add(r.part_name.trim());\n        g.files.add(r.filename);\n      }\n      return [...m.values()].sort((a, b) => a.part_number.localeCompare(b.part_number));\n    }\n    const main = group(core);\n    const coreNums = new Set(main.map(g => g.part_number));\n    const sup = group(supRows.filter(r => !coreNums.has(r.part_number)));\n    const supNums = new Set(sup.map(g => g.part_number));\n    const askWet = /влаг|вод|конденс|water|liquid/i.test(descText);\n    const other = group(pool.filter(r => !coreNums.has(r.part_number) && !supNums.has(r.part_number) && !isSup(r) && (askWet || !r.wet)));\n\n    let confidence, status;\n    if (serialRows.length && main.length === 1) { confidence = 'Высокая'; status = 'Готово'; }\n    else if (main.length === 1 || ((serialRows.length || yearNote) && main.length <= 3)) { confidence = 'Средняя'; status = 'Готово'; }\n    else { confidence = 'Нужны уточнения'; status = 'Нужны уточнения'; }\n    if ((wuxNote || /только в составе комплекта/.test(kitNote)) && confidence === 'Высокая') confidence = 'Средняя';\n    // Просили отдельную деталь, а нашёлся только комплект — номер показываем, но заявку не закрываем\n    if (/только в составе комплекта/.test(kitNote)) status = 'Нужны уточнения';\n\n    const fmt = g => `${g.part_number} — ${[...g.names].join(' / ')}${g.is_kit ? ' (комплект)' : ''}; мануал: ${[...g.files][0]}` +\n      (g.serial_from ? `, действует с сер. № ${g.serial_from}` : '') +\n      (g.serial_to ? ` по сер. № ${g.serial_to}` : '');\n\n    let comment = (serialRows.length\n      ? 'Найдено в каталоге Atlas Copco с учётом серийного номера.'\n      : 'Найдено в каталоге Atlas Copco только по модели (серийный номер не учтён или не попал в диапазоны мануалов), проверьте применимость.')\n      + (wuxNote ? '\\n' + wuxNote : '')\n      + (genNote ? '\\n' + genNote : '')\n      + (yearNote ? '\\n' + yearNote : '')\n      + (kitNote ? '\\n' + kitNote : '')\n      + '\\nОсновные варианты:\\n' + main.slice(0, 5).map(fmt).join('\\n');\n    if (main.length > 1) comment += '\\nВариантов несколько: выбор зависит от исполнения, сверьте по мануалу.';\n    if (sup.length) comment += '\\nНомера из старых редакций документов (заменены в новых): ' + sup.slice(0, 5).map(g => g.part_number).join(', ');\n    if (other.length) comment += '\\nСопутствующие позиции:\\n' + other.slice(0, 5).map(fmt).join('\\n');\n    if (scanNote) comment += '\\n' + scanNote;\n    if (histNote) comment += '\\n' + histNote;\n\n    return {\n      found: true, source: 'catalog',\n      catalog_number: confidence === 'Нужны уточнения' ? null : main[0].part_number,\n      cross_numbers: (confidence !== 'Нужны уточнения' && main.length > 1) ? main.slice(1, 6).map(g => g.part_number).join(', ') : null,\n      confidence, comment, status\n    };\n  }\n\n  // ---------- 2. История подборов ----------\n  let main = null, head = '', source = '';\n  if (hSerialType.length) {\n    main = groupHist(hSerialType); source = 'history';\n    head = 'В каталоге мануалов не найдено. Найдено в истории подборов DECOMP по серийному номеру этой машины.';\n  } else if (hModelType.length) {\n    main = groupHist(hModelType); source = 'history';\n    head = 'В каталоге мануалов не найдено. Найдено в истории подборов DECOMP для такой же модели (не по серийному номеру), проверьте применимость.';\n  } else if (cPn.length || hPnHist.length) {\n    main = cPn.length ? [{ pn: cPn[0].part_number, names: new Set([short(cPn[0].part_name, 60)]), quotes: [] }] : groupHist(hPnHist);\n    source = 'part_number';\n    head = 'Указанный номер детали найден в базе DECOMP.';\n  }\n\n  if (main && main.length) {\n    let confidence, status;\n    if (main.length === 1 || (hSerialType.length && main.length <= 3)) { confidence = 'Средняя'; status = 'Готово'; }\n    else { confidence = 'Нужны уточнения'; status = 'Нужны уточнения'; }\n    const comment = (outNote ? outNote + '\\n' : '') + head + (scanNote ? '\\n' + scanNote : '') + (histNote ? '\\n' + histNote : '');\n    return {\n      found: true, source,\n      catalog_number: confidence === 'Нужны уточнения' ? null : main[0].pn,\n      cross_numbers: (confidence !== 'Нужны уточнения' && main.length > 1) ? main.slice(1, 6).map(g => g.pn).filter(Boolean).join(', ') || null : null,\n      confidence, comment, status\n    };\n  }\n\n  // ---------- 3. Ничего не найдено → Claude ----------\n  return { found: false, history_note: [outNote, scanNote, histNote].filter(Boolean).join('\\n') };\n}\n\nconst results = parts.map(part => ({ i: part.i, label: part.text || '', qty: part.qty || 1, ...solve(part) }));\nreturn [{ json: {\n  found: results.every(r => r.found),\n  item_id: itemId,\n  parts: results,\n  unfound: results.filter(r => !r.found).map(r => r.i),\n  mem_year: memYear, memory_note: memNote\n} }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        1024
+      ],
+      "id": "65e5f6a3-1e77-48cb-b4b1-6a8e93b7eda5",
+      "name": "Результат из каталога"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "7f70f605-db6e-44f3-aaa7-1da95da63835",
+              "leftValue": "={{ $json.found }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2080,
+        1024
+      ],
+      "id": "f85d9ee7-9be3-445f-af4e-c09ad919012c",
+      "name": "Найдено в каталоге?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const f = $('Настройки — коды полей Bitrix').first().json;\nconst src = $('Получить данные заявки').first().json.result.item;\nconst plate = $('Разбор шильды').isExecuted ? ($('Разбор шильды').first().json.plate || {}) : null;\n\nconst flat = s => String(s || '').toUpperCase().replace(/[^A-Z0-9А-ЯЁ+]/g, '');\n\n// Данные с шильды главнее текста заявки\nconst override = {};\nconst notes = [];\nif (plate && plate.readable) {\n  const pairs = [['brand', f.field_brand, 'Бренд'], ['model', f.field_model, 'Модель'], ['serial', f.field_serial, 'Серийный номер']];\n  for (const [k, code, label] of pairs) {\n    const pv = plate[k] ? String(plate[k]).trim() : '';\n    if (!pv) continue;\n    const tv = String(src[code] || '').trim();\n    if (tv && flat(tv) !== flat(pv)) {\n      // Модель в заявке точнее (например, «GA45FF», а на шильде «GA45») — оставляем заявку\n      if (k === 'model' && flat(tv).startsWith(flat(pv))) {\n        notes.push(`${label}: в заявке «${tv}», на шильде «${pv}», взята модель из заявки (она подробнее).`);\n        continue;\n      }\n      // Серийный номер отличается одним символом — скорее ошибка чтения фото\n      if (k === 'serial' && flat(tv).length === flat(pv).length &&\n          [...flat(tv)].filter((c, i) => c !== flat(pv)[i]).length === 1) {\n        notes.push(`Серийный номер: на шильде читается как «${pv}», в заявке «${tv}» — отличие в одном символе, похоже на ошибку чтения фото; оставлен номер из заявки, сверьте.`);\n        continue;\n      }\n      notes.push(`${label}: в заявке «${tv}», на шильде «${pv}», взято с шильды.`);\n    }\n    override[code] = pv;\n  }\n  const extra = [];\n  if (plate.year) extra.push('год ' + plate.year);\n  if (plate.pressure_bar) extra.push('давление ' + plate.pressure_bar + ' бар');\n  if (plate.power_kw) extra.push('мощность ' + plate.power_kw + ' кВт');\n  if (plate.capacity) extra.push('производительность ' + plate.capacity);\n  notes.unshift('С шильды распознано: ' +\n    [plate.brand, plate.model, plate.serial && 'сер. № ' + plate.serial].filter(Boolean).join(', ') +\n    (extra.length ? '; ' + extra.join(', ') : '') + '.');\n} else if (plate) {\n  notes.push('Фото шильды приложено, но не распознано' + (plate.notes ? ': ' + plate.notes : '') + '. Использованы данные из заявки.');\n}\nconst item = { ...src, ...override };\n\nconst brand = String(item[f.field_brand] || '').trim();\nconst modelRaw = String(item[f.field_model] || '').toUpperCase();\nconst serialRaw = String(item[f.field_serial] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');\nconst desc = String(item[f.field_description] || '').toLowerCase();\nconst pnField = String(item[f.field_part_number] || '');\n\nconst isAtlas = !brand || /atlas|copco|копко|атлас|^ac$/i.test(brand);\n\nlet modelNorm = '';\nconst mm = modelRaw.match(/GA\\s?(\\d{2,3})(?!\\d)([CL])?\\s?(P\\b|\\+)?\\s?(W\\b)?\\s?(VSDS\\b|VSD\\+?|VP\\b)?/);\nconst mm4 = modelRaw.match(/GA\\s?(\\d{4})(?!\\d)/);   // старые модели GA1107…GA1410 — отдельные, не GA 110/111\nif (isAtlas && mm4) {\n  modelNorm = 'GA ' + mm4[1];\n} else if (isAtlas && mm) {\n  modelNorm = 'GA ' + mm[1] + (mm[2] || '') + (mm[3] ? '+' : '') + (mm[4] ? ' W' : '')\n            + (mm[5] ? ' ' + (mm[5] === 'VP' ? 'VSD+' : mm[5] === 'VSDS' ? 'VSDs' : mm[5]) : '');\n}\nconst modelKey = modelRaw.replace(/[^A-Z0-9А-ЯЁ]/g, '');\n\nlet serialPrefix = '', serialNum = 0, serialFull = '';\nconst sm = serialRaw.match(/^([A-Z]{3})(\\d{6})$/);\nif (sm) { serialPrefix = sm[1]; serialNum = parseInt(sm[2], 10); serialFull = serialRaw; }\n\n// Тип детали: шаблон для мануалов (англ.) и для истории (рус. + англ.)\nconst dict = [\n  [/масл\\S*\\s+фильтр|фильтр\\S*\\s+масл|oil\\s*filter|filter\\s*oil/, 'oil.?filter|filter,? ?oil', '(oil.?filter|filter,? ?oil|масл\\\\S*\\\\s*фильтр|фильтр\\\\S*\\\\s*масл)'],\n  [/воздуш\\S*\\s+фильтр|фильтр\\S*\\s+воздуш|air\\s*filter|filter\\s*air/, 'air.?filter|filter,? ?air', '(air.?filter|filter,? ?air|возд\\\\S*\\\\s*фильтр|фильтр\\\\S*\\\\s*возд|возд\\\\.?\\\\s?ф)'],\n  [/сепаратор|маслоотделител|separator|seperator/, 'sep[ae]rator', '(sep[ae]r|сепарат|маслоотдел)'],\n  [/термостат|thermostat/, 'thermostat', '(thermostat|термостат)'],\n  [/подшипник|bearing/, 'bearing', '(bearing|подшип)'],\n  [/ремень|ремн|belt/, 'belt', '(belt|ремен|ремн)'],\n  [/клапан|valve|mpv|кмд/, 'valve', '(valve|клапан)'],\n  [/прокладк|уплотнен|кольц|gasket|o-ring|seal/, 'gasket|o-ring|seal', '(gasket|o-ring|seal|прокладк|уплотн|кольц)'],\n  [/муфт|coupling/, 'coupling', '(coupling|муфт)'],\n  [/вентилятор|fan/, 'fan', '(fan|вентилят)'],\n  [/датчик|sensor|transducer/, 'sensor|transducer', '(sensor|transducer|датчик)'],\n  [/фильтр|filter/, 'filter', '(filter|фильтр)'],\n];\nfunction classify(text) {\n  const d = String(text || '').toLowerCase();\n  let rx = '', hrx = '';\n  for (const [re, r1, r2] of dict) { if (re.test(d)) { rx = r1; hrx = r2; break; } }\n  const wantKit = /набор|комплект|\\bкит|\\bkit|\\bто\\b|\\bто\\s*-?\\s*\\d|сервисн|техобслуж|обслуживан/i.test(d);\n  const hm = d.match(/(?:^|[^\\d])(2000|3000|4000|6000|8000|12000|16000|20000|24000|32000|40000|48000)(?!\\d)/);\n  const hours = hm ? hm[1] : '';\n  if (!rx && wantKit) { rx = 'kit'; hrx = '(kit|комплект|набор|сервис|\\\\bто\\\\s*-?\\\\d)'; }\n  return { rx, hrx, want_kit: wantKit, hours };\n}\nfunction findPns(text) {\n  const out = [];\n  const add = x => {\n    const n = String(x).toUpperCase().replace(/[^A-Z0-9]/g, '');\n    if (n.length >= 6 && n !== serialFull && n !== modelKey && !out.includes(n)) out.push(n);\n  };\n  const t = String(text || '');\n  (t.match(/\\b\\d{4}[\\s-]?\\d{4}[\\s-]?\\d{2}\\b/g) || []).forEach(add);        // формат Atlas Copco\n  (t.match(/\\b\\d\\.\\d{4}\\.\\d{1,2}\\b/g) || []).forEach(add);                // формат Kaeser\n  (t.toUpperCase().match(/\\b[A-Z]{1,3}\\d{5,}[A-Z0-9]*\\b/g) || []).forEach(add); // вида P550425\n  return out;\n}\n\n// ----- Список деталей: строки, «;» или «,» в описании + номера из поля «Номер детали» -----\nconst qtyOnly = /^(\\d{1,4})\\s*(шт|штук|pcs|ед)\\.?$/i;\nconst qtyIn = /[\\s,–—-]*(\\d{1,4})\\s*(шт|штук|pcs|ед)\\.?/i;\nconst rawDesc = String(item[f.field_description] || '');\nconst frags = rawDesc\n  .split(/\\r?\\n|;|,(?!\\d)/)\n  .map(x => x.replace(/^\\s*(\\d{1,2}[.)]\\s+|[-–—•*]\\s*)/, '').trim())\n  .filter(Boolean);\n\nconst parts = [];\nfor (const fr of frags) {\n  const qo = fr.match(qtyOnly);\n  if (qo && parts.length) { parts[parts.length - 1].qty = parseInt(qo[1], 10); continue; }\n  const qm = fr.match(qtyIn);\n  const qty = qm ? parseInt(qm[1], 10) : 1;\n  const text = (qm ? fr.replace(qm[0], '') : fr).replace(/\\s+/g, ' ').trim();\n  if (!text) continue;\n  parts.push({ text, qty, pns: findPns(text), ...classify(text) });\n}\n// Номера из поля «Номер детали (если известен)», которых ещё нет в описании\nconst known = new Set(parts.flatMap(x => x.pns));\nfor (const fr of String(item[f.field_part_number] || '').split(/[,;\\n]+/)) {\n  for (const n of findPns(fr)) {\n    if (known.has(n)) continue;\n    known.add(n);\n    if (parts.length === 1 && !parts[0].pns.length) parts[0].pns.push(n); // одна деталь: номер относится к ней\n    else parts.push({ text: 'номер ' + fr.trim(), qty: 1, pns: [n], rx: '', hrx: '', want_kit: false, hours: '' });\n  }\n}\nif (!parts.length) parts.push({ text: '', qty: 1, pns: [], ...classify('') });\n\n// Номера, считанные с фото деталей: при одной детали — к ней, иначе только в пояснение\nif (plate && Array.isArray(plate.part_numbers) && plate.part_numbers.length) {\n  if (parts.length === 1) plate.part_numbers.forEach(x => findPns(x).forEach(n => { if (!parts[0].pns.includes(n)) parts[0].pns.push(n); }));\n  notes.push('С фото считаны номера деталей: ' + plate.part_numbers.join(', ') + '.');\n}\n\nconst list = parts.slice(0, 10).map((x, k) => ({ i: k + 1, ...x }));\nconst p0 = list[0];\n\nreturn [{ json: {\n  model_norm: modelNorm, serial_prefix: serialPrefix, serial_num: serialNum,\n  item_override: override, plate_note: notes.join('\\n'),\n  serial_full: serialFull, model_key: modelKey,\n  // первая деталь — для совместимости и журнала\n  name_regex: p0.rx, hist_regex: p0.hrx, pn_list: p0.pns, want_kit: p0.want_kit, hours: p0.hours,\n  parts: list,\n  parts_json: JSON.stringify(list.map(x => ({ i: x.i, rx: x.rx, hrx: x.hrx, pns: x.pns })))\n} }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1648,
+        560
+      ],
+      "id": "834c85e9-fd9c-4ff6-9e3f-b99004fb94f4",
+      "name": "Разбор заявки для каталога"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Номера от нейросети не проверены: в поля не пишем, только в комментарий с пометкой\nreturn $input.all().map(it => {\n  const d = it.json;\n  const nums = [d.catalog_number, d.cross_numbers].filter(Boolean).join(', ');\n  let comment = d.comment || '';\n  if (nums) {\n    comment = 'ВНИМАНИЕ: номера предложены ИИ без проверки по каталогу. Перед заказом сверьте с мануалом или у поставщика.\\n'\n            + 'Предположительные номера: ' + nums + '\\n' + comment;\n  }\n  return { json: { ...d, catalog_number: null, cross_numbers: null,\n                   confidence: 'Нужны уточнения', status: 'Нужны уточнения', comment, source: 'claude' } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3200,
+        560
+      ],
+      "id": "e06057fb-39f4-4638-8249-136f9de0fbca",
+      "name": "Защита от непроверенных номеров"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "d383d222-c8cd-49c2-b5ca-2cd5b4f37bce",
+              "leftValue": "={{ !!$json.url }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1424,
+        560
+      ],
+      "id": "701447ec-dfa9-4e47-90b8-80c770715838",
+      "name": "Есть фото?"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "photo"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        208
+      ],
+      "id": "99db5f1a-b7fc-4155-add2-09b42b1c67e5",
+      "name": "Скачать фото шильды"
+    },
+    {
+      "parameters": {
+        "jsCode": "const s = $('Настройки — API и вебхук').first().json;\nconst items = $input.all();\nconst content = [];\nconst skipped = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const bin = items[i].binary && items[i].binary.photo;\n  if (!bin) continue;\n  const mime = /^image\\/(jpeg|png|gif|webp)$/i.test(bin.mimeType || '') ? bin.mimeType.toLowerCase() : null;\n  if (!mime) { skipped.push(`фото ${i + 1}: формат ${bin.mimeType || 'неизвестен'}`); continue; }\n  const buf = await this.helpers.getBinaryDataBuffer(i, 'photo');\n  if (buf.length > 4.5 * 1024 * 1024) { skipped.push(`фото ${i + 1}: больше 4,5 МБ`); continue; }\n  content.push({ type: 'image', source: { type: 'base64', media_type: mime, data: buf.toString('base64') } });\n}\n\nconst n = content.length;\nconst prompt = `На ${n === 1 ? 'фото' : 'фото (их ' + n + ')'} — один и тот же промышленный компрессор: заводская табличка (шильдик), другие таблички и наклейки, детали или их упаковка. Собери данные со всех фото вместе.\nПравила:\n- Бери только то, что чётко читается. Ничего не додумывай. Если значение не видно, ставь null.\n- Модель и серийный номер переписывай точно, со всеми буквами и знаками. Серийный номер Atlas Copco обычно 3 латинские буквы и 6 цифр (API617978, AII482075, WUX989408). Различай букву I и цифру 1, букву O и цифру 0.\n- Если на разных фото значения расходятся, бери с основной заводской таблички, а расхождение опиши в notes.\n- В part_numbers пиши только номера, нанесённые на саму деталь или её упаковку (фильтр, сепаратор, ремень и т. п.), например 1625 7525 00, 1613872000, 6.4139.0. Номера и коды с заводских табличек компрессора и двигателя (код машины, тип и номер двигателя) в part_numbers не пиши — укажи их в notes.\n- year — год выпуска 4 цифрами. pressure_bar — рабочее давление в барах (если в МПа, умножь на 10).\n- Если ни на одном фото нет читаемой таблички и номеров деталей, поставь readable: false.\nОтвет дай только в виде JSON, без пояснений и без markdown:\n{\"readable\": true, \"brand\": null, \"model\": null, \"serial\": null, \"year\": null,\n \"pressure_bar\": null, \"power_kw\": null, \"capacity\": null, \"part_numbers\": [], \"photos\": [], \"notes\": null}\nВ photos кратко опиши, что на каждом фото по порядку, например \"1: шильда компрессора\", \"2: масляный фильтр, номер 1625 7525 00\".`;\n\nif (!n) content.push({ type: 'text', text: 'Фото не приложены или не подходят по формату.' });\ncontent.push({ type: 'text', text: prompt });\n\nreturn [{ json: {\n  model: s.claude_model,\n  max_tokens: 4000,\n  messages: [{ role: 'user', content }],\n  _skipped: skipped\n} }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        208
+      ],
+      "id": "46da9791-2d8c-466f-928d-edae36eb6c1e",
+      "name": "Подготовка запроса по шильде"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $('Настройки — API и вебхук').item.json.anthropic_api_key }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $json.model, max_tokens: $json.max_tokens, messages: $json.messages }) }}",
+        "options": {
+          "timeout": 120000000
+        }
+      },
+      "id": "6fbf6bcb-9086-48e2-8b33-7535f178a834",
+      "name": "Распознать шильду",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        208
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst raw = (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('\\n');\n\nlet plate;\ntry {\n  plate = JSON.parse(raw.replace(/```json|```/g, '').trim());\n} catch (e) {\n  plate = { readable: false, notes: r.error ? 'сервис распознавания фото не ответил' : 'не удалось разобрать ответ распознавания фото' };\n}\n\n// Пропущенные фото (формат, размер)\nlet skipped = [];\ntry { skipped = $('Подготовка запроса по шильде').first().json._skipped || []; } catch (e) {}\nif (skipped.length) plate.notes = [plate.notes, 'Не обработаны: ' + skipped.join('; ')].filter(Boolean).join('. ');\n\n// Серийный номер Atlas Copco (3 буквы + 6 цифр): типичные ошибки чтения I/1, O/0\nif (plate && plate.serial) {\n  const s = String(plate.serial).toUpperCase().replace(/[^A-Z0-9]/g, '');\n  const looksAtlas = /atlas|copco|атлас/i.test(String(plate.brand || '')) || /^A/.test(s);\n  if (s.length === 9 && looksAtlas) {\n    const toLetter = { '1': 'I', '0': 'O' };\n    const toDigit = { 'I': '1', 'L': '1', 'O': '0' };\n    const fixed = s.slice(0, 3).split('').map(c => toLetter[c] || c).join('')\n                + s.slice(3).split('').map(c => toDigit[c] || c).join('');\n    if (/^[A-Z]{3}\\d{6}$/.test(fixed)) {\n      if (fixed !== s) plate.serial_read_as = plate.serial;\n      plate.serial = fixed;\n    }\n  }\n}\n\n// Год: только 4 цифры (на шильдах Wuxi пишут ГГГГММ, например 202605)\nif (plate && plate.year != null) {\n  const ym = String(plate.year).match(/(19[6-9]\\d|20[0-4]\\d)/);\n  plate.year_raw = plate.year;\n  plate.year = ym ? parseInt(ym[1], 10) : null;\n}\n\n// Давление: в бары (МПа ×10, кПа ÷100, psi ÷14.5); берём первое число — рабочее давление\nif (plate && plate.pressure_bar != null && plate.pressure_bar !== '') {\n  const s = String(plate.pressure_bar);\n  const m = s.replace(',', '.').match(/\\d+(\\.\\d+)?/);\n  let n = m ? parseFloat(m[0]) : null;\n  if (n != null) {\n    if (/mpa|мпа/i.test(s)) n = n * 10;\n    else if (/kpa|кпа/i.test(s)) n = n / 100;\n    else if (/psi/i.test(s)) n = n / 14.5;\n    n = Math.round(n * 100) / 100;\n  }\n  if (typeof plate.pressure_bar !== 'number') plate.pressure_raw = s;\n  plate.pressure_bar = n;\n}\n\n// Мощность: только число\nif (plate && plate.power_kw != null && typeof plate.power_kw !== 'number') {\n  const m = String(plate.power_kw).replace(',', '.').match(/\\d+(\\.\\d+)?/);\n  plate.power_kw = m ? parseFloat(m[0]) : null;\n}\n\n// Номера деталей, считанные с фото\nif (plate) {\n  const pns = Array.isArray(plate.part_numbers) ? plate.part_numbers : (plate.part_numbers ? [plate.part_numbers] : []);\n  plate.part_numbers = pns.map(x => String(x).trim()).filter(Boolean);\n}\n\nreturn [{ json: { plate } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2224,
+        208
+      ],
+      "id": "79f5c774-ae39-46ed-b3c5-6db75b4d3d3a",
+      "name": "Разбор шильды"
+    },
+    {
+      "parameters": {
+        "jsCode": "const f = $('Настройки — коды полей Bitrix').first().json;\nconst src = $('Получить данные заявки').first().json.result.item;\nconst parsed = $('Разбор заявки для каталога').first().json;\nconst viaClaude = $('Защита от непроверенных номеров').isExecuted;\nconst d = $('Сборка результата').first().json;\nconst plate = $('Разбор шильды').isExecuted ? $('Разбор шильды').first().json.plate : null;\nconst val = v => Array.isArray(v) ? v.join('\\n') : (v === undefined || v === '' ? null : v);\n\nreturn [{ json: {\n  item_id: src.id,\n  execution_id: String($execution.id),\n  brand: val(src[f.field_brand]),\n  model: val(src[f.field_model]),\n  serial: val(src[f.field_serial]),\n  description: val(src[f.field_description]),\n    has_photo: $('Разбор шильды').isExecuted,\n  plate: plate ? JSON.stringify(plate) : null,\n  model_norm: parsed.model_norm || null,\n  name_regex: parsed.name_regex || null,\n      path: d.source || (viaClaude ? 'claude' : 'catalog'),\n  catalog_number: d.catalog_number || null,\n  cross_numbers: d.cross_numbers || null,\n  confidence: d.confidence || null,\n  status: d.status || null,\n  comment: d.comment || null\n} }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3872,
+        560
+      ],
+      "id": "0cf38e52-ce22-4b18-b4f0-767c46c31c89",
+      "name": "Данные для журнала"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "agent_runs",
+          "mode": "list",
+          "cachedResultName": "agent_runs"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "has_photo": false
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "item_id",
+              "displayName": "item_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brand",
+              "displayName": "brand",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "model",
+              "displayName": "model",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "serial",
+              "displayName": "serial",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "description",
+              "displayName": "description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_photo",
+              "displayName": "has_photo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "plate",
+              "displayName": "plate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "object",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "model_norm",
+              "displayName": "model_norm",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "name_regex",
+              "displayName": "name_regex",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "path",
+              "displayName": "path",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "catalog_number",
+              "displayName": "catalog_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cross_numbers",
+              "displayName": "cross_numbers",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "comment",
+              "displayName": "comment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rating",
+              "displayName": "rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "correct_number",
+              "displayName": "correct_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "manager_comment",
+              "displayName": "manager_comment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "feedback_at",
+              "displayName": "feedback_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        4096,
+        560
+      ],
+      "id": "93c1eb60-2992-449d-b06a-b061375245c6",
+      "name": "Insert rows in a table",
+      "credentials": {
+        "postgres": {
+          "id": "OfH80Sp6k1mKEtUA",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH p AS (\n  SELECT (e->>'i')::int AS part_idx,\n         coalesce(e->>'hrx', '') AS hrx,\n         coalesce(ARRAY(SELECT json_array_elements_text(e->'pns')), '{}'::text[]) AS pns\n  FROM json_array_elements($4::json) e\n)\nSELECT * FROM (\n  SELECT p.part_idx, 'history' AS src, q.part_number, q.part_number_norm, q.part_name, q.category,\n         q.price, q.currency, q.supplier, q.quote_date, q.task_subject, q.model_hint, q.serial_hint,\n         CASE\n           WHEN cardinality(p.pns) > 0 AND q.part_number_norm = ANY(p.pns) THEN 'pn'\n           WHEN $1 <> '' AND q.serial_hint = $1 THEN 'serial'\n           WHEN $2 <> '' AND q.model_norm = $2 THEN 'model'\n           WHEN $3 <> '' AND regexp_replace(coalesce(q.model_hint, ''), '[^A-Z0-9А-ЯЁ]', '', 'g') = $3 THEN 'model'\n         END AS match_kind,\n         (p.hrx <> '' AND (coalesce(q.part_name, '') || ' ' || coalesce(q.source_line, '')) ~* p.hrx) AS type_match,\n         NULL::boolean AS ocr_weak\n  FROM quote_history q CROSS JOIN p\n  WHERE q.usable\n) h\nWHERE h.match_kind IS NOT NULL\nUNION ALL\nSELECT * FROM (\n  SELECT DISTINCT p.part_idx, 'catalog_pn' AS src, c.part_number,\n         regexp_replace(c.part_number, '\\s', '', 'g') AS part_number_norm,\n         c.part_name, NULL::text AS category, NULL::numeric AS price, NULL::text AS currency,\n         NULL::text AS supplier, NULL::date AS quote_date, m.filename AS task_subject,\n         pm.model_normalized AS model_hint, c.serial_from AS serial_hint,\n         'pn' AS match_kind, true AS type_match,\n         ((coalesce(c.source_type, '') = 'ocr_old' OR coalesce(c.pn_assumed, false) OR coalesce(c.ocr_flags, '') <> '')\n          AND NOT EXISTS (SELECT 1 FROM atlas_parts_catalog x\n                          WHERE x.part_number = c.part_number\n                            AND NOT (coalesce(x.source_type, '') = 'ocr_old' OR coalesce(x.pn_assumed, false) OR coalesce(x.ocr_flags, '') <> ''))) AS ocr_weak\n  FROM p\n  JOIN atlas_parts_catalog c ON regexp_replace(c.part_number, '\\s', '', 'g') = ANY(p.pns)\n  JOIN atlas_parts_models pm ON pm.part_id = c.id\n  JOIN manuals_inventory m ON m.id = c.source_file\n  WHERE cardinality(p.pns) > 0\n  LIMIT 200\n) c;",
+        "options": {
+          "queryReplacement": "={{ [ $('Разбор заявки для каталога').first().json.serial_full, $('Разбор заявки для каталога').first().json.model_norm, $('Разбор заявки для каталога').first().json.model_key, $('Разбор заявки для каталога').first().json.parts_json ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        2096,
+        560
+      ],
+      "id": "50389dab-b511-444f-828a-ee31e2a6675b",
+      "name": "Поиск в истории",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "OfH80Sp6k1mKEtUA",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Собираем все фото заявки: старое поле (одно фото) и новое (несколько фото)\nconst f = $('Настройки — коды полей Bitrix').first().json;\nconst item = $('Получить данные заявки').first().json.result.item;\nconst urls = [];\nfor (const code of [f.field_photo, f.field_photos]) {\n  if (!code) continue;\n  let v = item[code];\n  if (!v) continue;\n  if (!Array.isArray(v)) v = [v];\n  for (const x of v) {\n    if (x && x.urlMachine && !urls.includes(x.urlMachine)) urls.push(x.urlMachine);\n  }\n}\nconst list = urls.slice(0, 6); // не больше 6 фото на заявку\nif (!list.length) return [{ json: { url: null, count: 0 } }];\nreturn list.map((url, i) => ({ json: { url, idx: i + 1, count: list.length } }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        576
+      ],
+      "id": "0c49f162-ce91-494e-8e27-b74a2d46cdf3",
+      "name": "Список фото"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Сборка общего ответа по всем деталям заявки\nconst res = $('Результат из каталога').first().json;\nconst parsed = $('Разбор заявки для каталога').first().json;\nconst plateNote = parsed.plate_note || '';\n\nconst ai = new Map();\nif ($('Защита от непроверенных номеров').isExecuted) {\n  for (const it of $('Защита от непроверенных номеров').all()) ai.set(Number(it.json.part_idx), it.json);\n}\nconst parts = (res.parts || []).map(r => {\n  if (r.found) return r;\n  const a = ai.get(Number(r.i)) || { catalog_number: null, cross_numbers: null, confidence: 'Нужны уточнения',\n                                     status: 'Нужны уточнения', comment: r.history_note || 'Не найдено.' };\n  const comment = ai.has(Number(r.i)) ? [a.comment, r.history_note].filter(Boolean).join('\\n') : a.comment;\n  return { ...r, ...a, comment, source: 'claude' };\n});\n\nconst rank = { 'Высокая': 3, 'Средняя': 2, 'Нужны уточнения': 1 };\nconst worst = parts.reduce((w, x) => (rank[x.confidence] || 1) < (rank[w] || 3) ? x.confidence : w, 'Высокая');\nconst allReady = parts.every(x => x.catalog_number);\n\nlet catalog_number, cross_numbers, comment, source;\nif (parts.length === 1) {\n  const x = parts[0];\n  catalog_number = x.catalog_number || null;\n  cross_numbers = x.cross_numbers || null;\n  comment = x.comment || '';\n  source = x.source || 'catalog';\n} else {\n  const label = x => (x.label || 'деталь') + (x.qty > 1 ? ` — ${x.qty} шт` : '');\n  const found = parts.filter(x => x.catalog_number);\n  const same = x => String(x.label || '').replace(/\\D/g, '') === String(x.catalog_number).replace(/\\D/g, '');\n  catalog_number = found.length ? found.map(x => same(x) ? `${x.catalog_number}${x.qty > 1 ? ` — ${x.qty} шт` : ''}` : `${x.catalog_number} (${label(x)})`).join('; ') : null;\n  cross_numbers = null;\n  const check = parts.filter(x => !x.catalog_number || x.status === 'Нужны уточнения').length;\n  const head = `Деталей в заявке: ${parts.length}. Номер подобран: ${found.length}, нужно уточнить: ${check}.`;\n  const blocks = parts.map((x, k) => `===== ${k + 1}. ${x.catalog_number && same(x) ? x.catalog_number + (x.qty > 1 ? ` — ${x.qty} шт` : '') : label(x) + ' — ' + (x.catalog_number || 'номер не подобран')} (${x.confidence}) =====\\n${x.comment || ''}`);\n  comment = [head, ...blocks].join('\\n\\n');\n  source = 'multi';\n}\nif (res.memory_note) comment = res.memory_note + '\\n' + comment;\nif (plateNote) comment = plateNote + '\\n' + comment;\n\nreturn [{ json: {\n  item_id: res.item_id,\n  catalog_number, cross_numbers,\n  confidence: parts.length === 1 ? (parts[0].confidence || worst) : worst,\n  status: allReady && worst !== 'Нужны уточнения' && parts.every(x => x.status !== 'Нужны уточнения') ? 'Готово' : 'Нужны уточнения',\n  comment, source,\n  parts_count: parts.length\n} }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3264,
+        1008
+      ],
+      "id": "456ec2f4-44f6-47e1-abb0-9a312e1e9ac6",
+      "name": "Сборка результата"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Память по серийному номеру: год выпуска с шильды из прошлых заявок по этой же машине\n-- $1 — серийный номер текущей заявки, $2 — ID текущей заявки (её саму не берём)\nWITH s AS (\n  SELECT upper(regexp_replace(coalesce($1::text, ''), '[^A-Za-z0-9]', '', 'g')) AS sn\n)\nSELECT r.item_id,\n       to_char(r.created_at, 'DD.MM.YYYY') AS run_date,\n       r.plate::jsonb ->> 'year'  AS year,\n       r.plate::jsonb ->> 'model' AS plate_model\nFROM agent_runs r, s\nWHERE length(s.sn) >= 5\n  AND r.plate IS NOT NULL\n  AND (r.plate::jsonb ->> 'readable') = 'true'\n  AND (r.plate::jsonb ->> 'year') ~ '^[0-9]{4}$'\n  AND r.item_id::text <> coalesce($2::text, '')\n  AND (upper(regexp_replace(coalesce(r.plate::jsonb ->> 'serial', ''), '[^A-Za-z0-9]', '', 'g')) = s.sn\n    OR upper(regexp_replace(coalesce(r.serial, ''), '[^A-Za-z0-9]', '', 'g')) = s.sn)\nORDER BY r.created_at DESC\nLIMIT 20;",
+        "options": {
+          "queryReplacement": "={{ [ $('Разбор заявки для каталога').first().json.serial_full, String($('Получить данные заявки').first().json.result.item.id) ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        2320,
+        560
+      ],
+      "id": "0426853e-f25a-4acd-91c2-bcd9659d2832",
+      "name": "Память по серийному",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "postgres": {
+          "id": "OfH80Sp6k1mKEtUA",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "33d202a4-354e-449f-9742-9ef5534bd9ec",
+              "leftValue": "={{ String($('Получить данные заявки').first().json.result.item.ufCrm18TipZayavki ?? '') }}",
+              "rightValue": "1584",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a749a0fb-aa0b-4661-a93c-217e5c3f3d97",
+      "name": "Оборудование?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1088,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://podbor:8000/podbor",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Kross-Token",
+              "value": "={{ $('Настройки — API и вебхук').item.json.kross_api_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ item_id: $('Получить данные заявки').first().json.result.item.id, item: $('Получить данные заявки').first().json.result.item }) }}",
+        "options": {
+          "timeout": 900000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "650b9c6c-b061-4b36-a536-e57c13b45683",
+      "name": "Подбор оборудования",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1312,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Настройки — API и вебхук').item.json.bitrix_webhook_url }}crm.item.update",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ entityTypeId: Number($('Настройки — API и вебхук').item.json.entity_type_id), id: $('Получить данные заявки').first().json.result.item.id, fields: $json.fields || {} }) }}",
+        "options": {}
+      },
+      "id": "39c1dd3c-fe0a-433d-865a-690e89b45535",
+      "name": "Запись подбора в Bitrix24",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1536,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const src = $('Получить данные заявки').first().json.result.item;\nconst r = $('Подбор оборудования').first().json || {};\nconst log = r.log || {};\nconst val = v => Array.isArray(v) ? v.join(', ') : (v ?? null);\nreturn [{ json: {\n  item_id: src.id,\n  execution_id: String($execution.id),\n  brand: val(src['ufCrm18_1789567594004']),\n  has_photo: false,\n  path: 'podbor',\n  status: r.action || 'error',\n  comment: [r.version ? `версия ${r.version}` : '', `ответил: ${log.answered_by || '—'}`, `поисков: ${log.searches ?? 0}`,\n            `токены: ${log.tokens_in ?? 0}/${log.tokens_out ?? 0}`, `сек: ${log.sec ?? '—'}`,\n            log.error ? `ошибка: ${log.error}` : ''].filter(Boolean).join('; ')\n} }];"
+      },
+      "id": "da38278f-4c5a-47a9-afe8-6e5f9d5f6769",
+      "name": "Журнал подбора",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "agent_runs",
+          "mode": "list",
+          "cachedResultName": "agent_runs"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "has_photo": false
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "item_id",
+              "displayName": "item_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brand",
+              "displayName": "brand",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "model",
+              "displayName": "model",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "serial",
+              "displayName": "serial",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "description",
+              "displayName": "description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_photo",
+              "displayName": "has_photo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "plate",
+              "displayName": "plate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "object",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "model_norm",
+              "displayName": "model_norm",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "name_regex",
+              "displayName": "name_regex",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "path",
+              "displayName": "path",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "catalog_number",
+              "displayName": "catalog_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cross_numbers",
+              "displayName": "cross_numbers",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "comment",
+              "displayName": "comment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rating",
+              "displayName": "rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "correct_number",
+              "displayName": "correct_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "manager_comment",
+              "displayName": "manager_comment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "feedback_at",
+              "displayName": "feedback_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1984,
+        112
+      ],
+      "id": "48835eee-ea08-4cca-a57d-de90ebb7cf33",
+      "name": "Запись журнала подбора",
+      "credentials": {
+        "postgres": {
+          "id": "OfH80Sp6k1mKEtUA",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Webhook: новая заявка": {
+      "main": [
+        [
+          {
+            "node": "Настройки — API и вебхук",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Настройки — API и вебхук": {
+      "main": [
+        [
+          {
+            "node": "Настройки — коды полей Bitrix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Настройки — коды полей Bitrix": {
+      "main": [
+        [
+          {
+            "node": "Получить данные заявки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Получить данные заявки": {
+      "main": [
+        [
+          {
+            "node": "Оборудование?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Подготовка запроса к Claude": {
+      "main": [
+        [
+          {
+            "node": "Запрос к Claude (идентификация)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Запрос к Claude (идентификация)": {
+      "main": [
+        [
+          {
+            "node": "Разбор ответа Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор ответа Claude": {
+      "main": [
+        [
+          {
+            "node": "Защита от непроверенных номеров",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Подготовка данных для записи": {
+      "main": [
+        [
+          {
+            "node": "Записать результат в Bitrix24",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Поиск в каталоге": {
+      "main": [
+        [
+          {
+            "node": "Поиск в истории",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Результат из каталога": {
+      "main": [
+        [
+          {
+            "node": "Найдено в каталоге?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Найдено в каталоге?": {
+      "main": [
+        [
+          {
+            "node": "Сборка результата",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Подготовка запроса к Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор заявки для каталога": {
+      "main": [
+        [
+          {
+            "node": "Поиск в каталоге",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Защита от непроверенных номеров": {
+      "main": [
+        [
+          {
+            "node": "Сборка результата",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Есть фото?": {
+      "main": [
+        [
+          {
+            "node": "Скачать фото шильды",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Разбор заявки для каталога",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Скачать фото шильды": {
+      "main": [
+        [
+          {
+            "node": "Подготовка запроса по шильде",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Подготовка запроса по шильде": {
+      "main": [
+        [
+          {
+            "node": "Распознать шильду",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Распознать шильду": {
+      "main": [
+        [
+          {
+            "node": "Разбор шильды",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор шильды": {
+      "main": [
+        [
+          {
+            "node": "Разбор заявки для каталога",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Записать результат в Bitrix24": {
+      "main": [
+        [
+          {
+            "node": "Данные для журнала",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Данные для журнала": {
+      "main": [
+        [
+          {
+            "node": "Insert rows in a table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Поиск в истории": {
+      "main": [
+        [
+          {
+            "node": "Память по серийному",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Список фото": {
+      "main": [
+        [
+          {
+            "node": "Есть фото?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сборка результата": {
+      "main": [
+        [
+          {
+            "node": "Подготовка данных для записи",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Память по серийному": {
+      "main": [
+        [
+          {
+            "node": "Результат из каталога",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Оборудование?": {
+      "main": [
+        [
+          {
+            "node": "Подбор оборудования",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Список фото",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Подбор оборудования": {
+      "main": [
+        [
+          {
+            "node": "Запись подбора в Bitrix24",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Запись подбора в Bitrix24": {
+      "main": [
+        [
+          {
+            "node": "Журнал подбора",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Журнал подбора": {
+      "main": [
+        [
+          {
+            "node": "Запись журнала подбора",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}

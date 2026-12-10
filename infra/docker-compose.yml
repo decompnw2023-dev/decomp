@@ -59,6 +59,31 @@ services:
     ports:
       - "127.0.0.1:5678:5678"
 
+  # «Калькулятор подбора» (модуль «Оборудование»). Вызывается только из n8n по адресу http://podbor:8000
+  # внутри сети Docker; порт наружу не публикуется. Ключи нейросетей и KROSS_API_TOKEN — в infra/.env.
+  podbor:
+    build:
+      context: ..
+      dockerfile: infra/podbor.Dockerfile
+    restart: unless-stopped
+    environment:
+      KROSS_API_TOKEN: ${KROSS_API_TOKEN}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      PROXYAPI_KEY: ${PROXYAPI_KEY:-}
+      YANDEX_API_KEY: ${YANDEX_API_KEY:-}
+      YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:-}
+      BEGET_AI_BASE_URL: ${BEGET_AI_BASE_URL:-}
+      BEGET_AI_API_KEY: ${BEGET_AI_API_KEY:-}
+      TZ: Europe/Moscow
+    volumes:
+      - podbor_state:/data/state
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
 volumes:
   pgdata:
   n8n_data:
+  podbor_state:
