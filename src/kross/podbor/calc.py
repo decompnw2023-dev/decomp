@@ -39,6 +39,7 @@ class EquipmentRequest:
     duty: str | None = None              # 1 смена / 2 смены / 24/7
     room_temp_c: float | None = None
     need_reserve: bool = False
+    no_reserve: bool = False              # менеджер явно убрал резерв (режим правок, M7)
     air_class: str | None = None
     brands_aux: list[str] = field(default_factory=list)
     wishes: str = ""
@@ -171,7 +172,11 @@ def calculate(req: EquipmentRequest) -> CalcResult:
                          "нагрузка переменная или неизвестна" if vsd else "расход постоянный")
 
     # резервирование
-    if req.duty == "24/7" or req.need_reserve:
+    if req.no_reserve:
+        r.redundancy = Value("N", "≈", "резерв убран по просьбе менеджера")
+        if req.duty == "24/7":
+            r.warnings.append("работа 24/7 без резервного компрессора — при поломке или ТО станция остановит производство")
+    elif req.duty == "24/7" or req.need_reserve:
         r.redundancy = Value("N+1 обязательно", "≈", "работа 24/7" if req.duty == "24/7" else "менеджер просит резерв")
     elif req.duty == "2 смены":
         r.redundancy = Value("N, вариант N+1 — опция", "≈", "работа в 2 смены")
