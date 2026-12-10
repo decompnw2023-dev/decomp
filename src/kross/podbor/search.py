@@ -45,6 +45,9 @@ SYSTEM = (
     "Не выдумывай модели, цифры, цены и ссылки: не нашёл — ставь null и пиши в notes, что не найдено. "
     "Каждая модель и каждая цена — с полным URL страницы, где она есть. "
     "Цену с соседней мощности не подставляй. Аналог другого производителя — только с пометкой «аналог» в notes. "
+    "Оборудование для России: сеть 50 Гц. Бери данные только из каталогов и таблиц для 50 Гц; "
+    "каталог на 60 Гц не используй (FAD там другой). "
+    "notes — не больше 5 пунктов, каждый короче 200 знаков, только то, что важно менеджеру. "
     "Ответ — только JSON по схеме, без пояснений до и после."
 )
 
@@ -82,15 +85,31 @@ def build_prompt(req: EquipmentRequest, calc: CalcResult, brand: str) -> str:
     lines.append("- масло-водяной сепаратор конденсата по FAD компрессора(ов);")
     lines.append("- контроллер группы компрессоров, если компрессоров два и больше, иначе controller = null.")
     lines += [
-        "Цены (prices): для компрессора и каждой позиции допоборудования — 1–3 цены в РФ "
-        "(официальные дистрибьюторы, B2B-площадки; рубли, с НДС/без НДС/не указано) и 1–3 цены в Китае "
-        "(Alibaba, Made-in-China, 1688, сайты заводов; валюта, EXW/FOB, MOQ). Только та же модель. "
-        "Цена «по запросу» → on_request: true, price: null. Не нашёл — не добавляй запись.",
+        "Цены сейчас не ищи: prices = [] (цены ищутся отдельным запросом).",
         f"Если у бренда {brand} нет подходящей модели — found: false и причина в notes; другой бренд не подставляй.",
         "Схема ответа:",
         SCHEMA,
     ]
     return "\n".join(lines)
+
+
+PRICE_SCHEMA = """{"prices": [{"item": "compressor", "market": "RF|CN", "price": 0, "currency": "RUB|USD|CNY",
+  "vat": "с НДС|без НДС|не указано", "terms": "EXW|FOB|", "moq": "", "seller": "", "url": "", "on_request": false}],
+ "notes": []}"""
+
+
+def build_price_prompt(brand: str, items: dict[str, str]) -> str:
+    lst = "\n".join(f"- {k}: {m}" for k, m in items.items())
+    return "\n".join([
+        f"Найди цены на оборудование (бренд компрессора {brand}). Позиции (ключ: модель):",
+        lst,
+        "Для каждой позиции — 1–3 цены в РФ (официальные дистрибьюторы, B2B-площадки; рубли, с НДС/без НДС/не указано) "
+        "и 1–3 цены в Китае (Alibaba, Made-in-China, 1688, сайты заводов; валюта, EXW/FOB, MOQ). "
+        "Только та же модель и то же исполнение (VSD/фикс., давление). "
+        "Цена «по запросу» → on_request: true, price: null. Не нашёл — не добавляй запись. item — ключ позиции из списка.",
+        "Схема ответа:",
+        PRICE_SCHEMA,
+    ])
 
 
 def extract_json(text: str) -> dict:
@@ -129,12 +148,30 @@ class WebSearcher:
         self.transport = transport or _http
 
     def search(self, req: EquipmentRequest, calc: CalcResult, brand: str) -> SearchResult:
+        """Заход 1 — модели оборудования; заход 2 — цены на найденные модели."""
         res = SearchResult(brand=brand, data=None)
+        data = self._ask(res, build_prompt(req, calc, brand), int(self.cfg.get("max_searches_equipment", 12)))
+        if data is None:
+            return res
+        data.setdefault("prices", [])
+        res.data = data
+        if not data.get("found", True) or not data.get("compressor"):
+            return res
+        items = {k: v["model"] for k, v in data.items()
+                 if isinstance(v, dict) and v.get("model") and k not in ("prices",)}
+        if items:
+            pr = self._ask(res, build_price_prompt(brand, items), int(self.cfg.get("max_searches_prices", 10)))
+            if pr:
+                data["prices"] = (data.get("prices") or []) + (pr.get("prices") or [])
+                data["notes"] = (data.get("notes") or []) + [f"цены: {n}" for n in (pr.get("notes") or [])]
+        return res
+
+    def _ask(self, res: SearchResult, prompt: str, max_uses: int) -> dict | None:
         payload_base = {
             "max_tokens": int(self.cfg.get("max_tokens", 8000)),
             "system": SYSTEM,
-            "messages": [{"role": "user", "content": build_prompt(req, calc, brand)}],
-            "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": int(self.cfg.get("max_searches", 8))}],
+            "messages": [{"role": "user", "content": prompt}],
+            "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": max_uses}],
         }
         for step in self.cfg["steps"]:
             key = self.env.get(step["api_key_env"]) or ""
@@ -147,12 +184,13 @@ class WebSearcher:
                 out = self.transport(step["url"], headers, {**payload_base, "model": step["model"]},
                                      float(self.cfg.get("timeout_sec", 240)))
                 text = "\n".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
-                res.data = extract_json(text)
+                data = extract_json(text)
                 u = out.get("usage", {})
-                res.tokens_in, res.tokens_out = u.get("input_tokens", 0), u.get("output_tokens", 0)
-                res.searches = (u.get("server_tool_use") or {}).get("web_search_requests", 0)
+                res.tokens_in += u.get("input_tokens", 0)
+                res.tokens_out += u.get("output_tokens", 0)
+                res.searches += (u.get("server_tool_use") or {}).get("web_search_requests", 0)
                 res.step = step["name"]
-                return res
+                return data
             except Exception as e:  # noqa: BLE001 — любой сбой → следующий шаг
                 res.attempts.append({"step": step["name"], "error": f"{type(e).__name__}: {str(e)[:200]}"})
-        return res
+        return None

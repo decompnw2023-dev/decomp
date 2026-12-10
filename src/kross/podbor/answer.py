@@ -13,6 +13,7 @@ from .calc import CalcResult, EquipmentRequest, _n, dryer_k_total, DEFAULT_ROOM_
 from .search import SearchResult
 
 MAX_PART = 4000
+MAX_NOTES = 6
 
 # позиции станции: ключ JSON → (название в ответе, параметр, единица)
 ITEMS = [
@@ -41,7 +42,13 @@ def _num(x) -> float | None:
 
 
 def _label(item: dict | None) -> str:
-    return "✅" if item and _url_ok(item.get("url")) else "≈"
+    """✅ только если есть и модель, и ссылка на источник."""
+    return "✅" if item and item.get("model") and _url_ok(item.get("url")) else "≈"
+
+
+def _is_60hz(url) -> bool:
+    u = (url or "").lower().replace("_", "-")
+    return "60hz" in u or "60-hz" in u
 
 
 @dataclass
@@ -81,6 +88,10 @@ def check_brand(req: EquipmentRequest, calc: CalcResult, sr: SearchResult) -> Br
         mx = _num(comp.get("max_bar"))
         if mx is not None and mx + 1e-9 < p_c:
             bc.warnings.append(f"{sr.brand}: макс. давление {comp.get('model')} {_n(mx)} бар ниже нужных {_n(p_c)} бар")
+    for key in ("compressor", "reserve_compressor"):
+        if d.get(key) and _is_60hz(d[key].get("url")):
+            bc.warnings.append(f"{sr.brand}: данные {d[key].get('model')} взяты из каталога на 60 Гц — в РФ сеть 50 Гц, FAD проверить по каталогу 50 Гц")
+            break
     if not _url_ok(comp.get("url")):
         bc.warnings.append(f"{sr.brand}: у компрессора нет ссылки на источник — данные ≈, проверить")
     if comp.get("source_year") and int(comp["source_year"]) < date.today().year - 2:
@@ -240,8 +251,8 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
             rf_s = " ; ".join(_price(p, False) for p in rf[:3]) or "— нет данных"
             cn_s = " ; ".join(_price(p, True) for p in cn[:3]) or "— нет данных"
             pr.append(f"{PRICE_NAMES[key]}: РФ {rf_s} | Китай {cn_s}")
-        total = f"{c.total_rf:,.0f}".replace(",", " ")
-        pr.append(f"Итого подтверждённое РФ: {total} ₽ ✅ (по минимальной цене со ссылкой). Без цены: {len(c.no_price)} поз."
+        total = (f"{c.total_rf:,.0f}".replace(",", " ") + " ₽ ✅ (по минимальной цене со ссылкой)") if c.total_rf else "— нет подтверждённых цен"
+        pr.append(f"Итого подтверждённое РФ: {total}. Без цены: {len(c.no_price)} поз."
                   f"{' (' + ', '.join(c.no_price) + ')' if c.no_price else ''}. Монтаж, обвязка, вентиляция не учтены.")
         prices.append("\n".join(pr))
 
@@ -250,7 +261,10 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
     warn = list(calc.warnings)
     for c in checks:
         warn += c.warnings
-        warn += [f"{c.brand}: {n}" for n in ((c.data or {}).get("notes") or [])]
+        notes = (c.data or {}).get("notes") or []
+        warn += [f"{c.brand}: {n if len(n) <= 250 else n[:247] + '…'}" for n in notes[:MAX_NOTES]]
+        if len(notes) > MAX_NOTES:
+            warn.append(f"{c.brand}: ещё {len(notes) - MAX_NOTES} примеч. поиска — в сохранённом JSON")
     warn.append("монтаж, трубопроводы, электрику и вентиляцию нужно учесть отдельно — агент их не оценивает")
     warn.append("цифры моделей и цены взяты из интернета на дату подбора — перед КП проверить по ссылкам")
     tail += ["\nВНИМАНИЕ"] + [f"- {w}" for w in warn]

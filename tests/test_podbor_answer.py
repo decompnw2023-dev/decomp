@@ -142,3 +142,47 @@ def test_searcher_falls_back_and_skips_missing_key(tmp_path):
     s2 = WebSearcher(transport=transport, env={"PROXYAPI_KEY": "k2"})
     out2 = s2.search(r, calculate(r), "TESTBRAND")
     assert out2.attempts[0]["error"] == "нет ключа"
+
+
+def test_60hz_catalog_warns():
+    d = data()
+    d["compressor"]["url"] = "https://example.com/eg-series-11-75-60hz.pdf"
+    assert "60 Гц" in run(req(), d).text
+
+
+def test_item_without_model_not_confirmed():
+    d = data()
+    d["controller"] = {"model": None, "url": U + "k"}
+    assert "Контроллер группы: модель не указана ≈" in run(req(), d).text
+
+
+def test_zero_total_not_shown_as_confirmed():
+    t = run(req(), data(prices=[])).text
+    assert "Итого подтверждённое РФ: — нет подтверждённых цен" in t
+
+
+def test_notes_limited():
+    t = run(req(), data(notes=[f"примечание {i}" for i in range(12)])).text
+    assert "примечание 5" in t and "примечание 6" not in t and "ещё 6 примеч." in t
+
+
+def test_two_passes_equipment_then_prices():
+    import json as _j
+    prompts = []
+
+    def transport(url, headers, payload, timeout):
+        prompts.append(payload["messages"][0]["content"])
+        if len(prompts) == 1:
+            body = data(prices=[])
+        else:
+            body = {"prices": [{"item": "compressor", "market": "RF", "price": 2500000, "currency": "RUB", "url": U + "x"}],
+                    "notes": ["нашёл одну цену"]}
+        return {"content": [{"type": "text", "text": _j.dumps(body)}],
+                "usage": {"input_tokens": 100, "output_tokens": 10, "server_tool_use": {"web_search_requests": 3}}}
+
+    s = WebSearcher(transport=transport, env={"ANTHROPIC_API_KEY": "k"})
+    r = req()
+    res = run_podbor(r, s)
+    assert len(prompts) == 2 and "TEST-75V" in prompts[1] and "Цены сейчас не ищи" in prompts[0]
+    assert res.totals_rf["TESTBRAND"] == 2500000
+    assert res.searches[0].searches == 6 and res.searches[0].tokens_in == 200
