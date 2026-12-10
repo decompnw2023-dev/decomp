@@ -68,7 +68,10 @@ if a.from_json:
     cached = [SearchResult(**x) for x in json.loads(Path(a.from_json).read_text(encoding="utf-8"))]
 else:
     load_env()
-res = run_podbor(req, None if cached is not None else WebSearcher(), cached=cached)
+import time
+t0 = time.time()
+prog = lambda m: print(f"[{int(time.time() - t0)} с] {m}", flush=True)  # noqa: E731
+res = run_podbor(req, None if cached is not None else WebSearcher(progress=prog), cached=cached)
 print(res.text)
 print("\n--- служебное ---")
 for s in res.searches:

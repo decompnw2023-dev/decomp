@@ -141,7 +141,9 @@ class SearchResult:
 
 
 class WebSearcher:
-    def __init__(self, config_path: Path | None = None, transport: Transport | None = None, env: dict | None = None):
+    def __init__(self, config_path: Path | None = None, transport: Transport | None = None, env: dict | None = None,
+                 progress: Callable[[str], None] | None = None):
+        self.progress = progress or (lambda msg: None)
         cfg = yaml.safe_load((config_path or ROOT / "config" / "models.yaml").read_text(encoding="utf-8"))
         self.cfg = cfg["search"]
         self.env = env if env is not None else os.environ
@@ -150,6 +152,7 @@ class WebSearcher:
     def search(self, req: EquipmentRequest, calc: CalcResult, brand: str) -> SearchResult:
         """Заход 1 — модели оборудования; заход 2 — цены на найденные модели."""
         res = SearchResult(brand=brand, data=None)
+        self.progress(f"{brand}: заход 1 — ищу модели оборудования…")
         data = self._ask(res, build_prompt(req, calc, brand), int(self.cfg.get("max_searches_equipment", 12)))
         if data is None:
             return res
@@ -160,6 +163,7 @@ class WebSearcher:
         items = {k: v["model"] for k, v in data.items()
                  if isinstance(v, dict) and v.get("model") and k not in ("prices",)}
         if items:
+            self.progress(f"{brand}: заход 2 — ищу цены на {len(items)} поз.…")
             pr = self._ask(res, build_price_prompt(brand, items), int(self.cfg.get("max_searches_prices", 10)))
             if pr:
                 data["prices"] = (data.get("prices") or []) + (pr.get("prices") or [])
@@ -180,6 +184,7 @@ class WebSearcher:
                 continue
             headers = {"x-api-key": key, "Authorization": f"Bearer {key}",
                        "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
+            self.progress(f"  запрос к {step['name']} (до {int(self.cfg.get('timeout_sec', 240))} с)")
             try:
                 out = self.transport(step["url"], headers, {**payload_base, "model": step["model"]},
                                      float(self.cfg.get("timeout_sec", 240)))
@@ -193,4 +198,5 @@ class WebSearcher:
                 return data
             except Exception as e:  # noqa: BLE001 — любой сбой → следующий шаг
                 res.attempts.append({"step": step["name"], "error": f"{type(e).__name__}: {str(e)[:200]}"})
+                self.progress(f"  не получилось: {type(e).__name__} — пробую следующего поставщика")
         return None

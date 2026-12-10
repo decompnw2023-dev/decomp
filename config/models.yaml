@@ -64,7 +64,7 @@ search:
   max_searches_equipment: 12   # заход 1: модели компрессора и допоборудования (на бренд)
   max_searches_prices: 10      # заход 2: цены РФ и Китай на найденные модели (на бренд)
   max_tokens: 8000
-  timeout_sec: 240
+  timeout_sec: 600      # поиск с 10–12 запросами может идти несколько минут
   steps:
     - name: anthropic/claude-sonnet-5-5
       url: https://api.anthropic.com/v1/messages
