@@ -37,7 +37,7 @@
 
 ## Что осталось сделать
 **Срочно — защита от потери данных (уже теряли всё после 21.10):**
-1. Ночные бэкапы: скрипт `infra/backup/nightly.sh` и инструкция `docs/runbooks/backup_i_vosstanovlenie.md` готовы (11.12); осталось — Яндекс Object Storage (решение владельца), ключ age, cron на сервере, первый прогон; копия на ноутбук раз в неделю.
+1. Ночные бэкапы: скрипт `infra/backup/nightly.sh` и инструкция `docs/runbooks/backup_i_vosstanovlenie.md` готовы (10.12); осталось — Яндекс Object Storage (решение владельца), ключ age, cron на сервере, первый прогон; копия на ноутбук раз в неделю.
 2. Экспорт рабочего workflow из n8n в `legacy/n8n/` без ключей — после каждой правки в n8n.
 3. Скопировать `D:\backups` на Google Диск; сохранить `N8N_ENCRYPTION_KEY` в Bitwarden.
 4. Мониторинг: UptimeRobot на n8n.decompnw.ru и на ответ калькулятора.
