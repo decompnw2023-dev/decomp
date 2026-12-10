@@ -1,0 +1,158 @@
+"""Поиск моделей и цен через встроенный веб-поиск Claude (модуль «Подбор», M3, M4, M6).
+
+Нейросеть получает только технические параметры из расчёта (никаких данных клиента — 152-ФЗ)
+и возвращает JSON по схеме ниже. Проверка цифр — в validate.py, а не здесь.
+Поставщики пробуются по очереди из config/models.yaml → search.steps; без ключа шаг пропускается.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import yaml
+
+from .calc import CalcResult, EquipmentRequest
+
+ROOT = Path(__file__).resolve().parents[3]
+
+SCHEMA = """{
+  "brand": "бренд",
+  "found": true,
+  "compressor": {"model": "", "kw": 0, "fad_m3min": 0, "at_bar": 0, "max_bar": 0,
+                 "regulation": "VSD|fixed", "cooling": "air|water", "url": "", "source_year": null},
+  "reserve_compressor": null,
+  "receiver": {"model": "", "volume_l": 0, "max_bar": 0, "url": ""},
+  "separator": {"model": "", "flow_m3min": 0, "url": ""},
+  "prefilter": {"model": "", "flow_m3min": 0, "url": ""},
+  "dryer": {"model": "", "type": "refrigerated|adsorption", "flow_m3min": 0, "k_total": null, "url": ""},
+  "coalescing_filter": {"model": "", "flow_m3min": 0, "url": ""},
+  "carbon_filter": null,
+  "oil_water_separator": {"model": "", "flow_m3min": 0, "url": ""},
+  "controller": null,
+  "prices": [{"item": "compressor", "market": "RF|CN", "price": 0, "currency": "RUB|USD|CNY",
+              "vat": "с НДС|без НДС|не указано", "terms": "EXW|FOB|", "moq": "", "seller": "",
+              "url": "", "on_request": false}],
+  "notes": []
+}"""
+
+SYSTEM = (
+    "Ты помощник инженера по компрессорным станциям. Ищи в интернете только реальные данные. "
+    "Не выдумывай модели, цифры, цены и ссылки: не нашёл — ставь null и пиши в notes, что не найдено. "
+    "Каждая модель и каждая цена — с полным URL страницы, где она есть. "
+    "Цену с соседней мощности не подставляй. Аналог другого производителя — только с пометкой «аналог» в notes. "
+    "Ответ — только JSON по схеме, без пояснений до и после."
+)
+
+
+def build_prompt(req: EquipmentRequest, calc: CalcResult, brand: str) -> str:
+    vsd = str(calc.regulation.value).startswith("VSD")
+    n1 = str(calc.redundancy.value).startswith("N+1")
+    oil_free = calc.air_class and str(calc.air_class.value).endswith(".0")
+    carbon = calc.air_class and str(calc.air_class.value).endswith(".1")
+    aux = ", ".join(req.brands_aux) if req.brands_aux else "тот же бренд, если есть, иначе распространённые в РФ"
+    lines = [
+        f"Бренд компрессора: {brand}.",
+        f"Нужен {'безмасляный' if oil_free else 'маслозаполненный'} винтовой компрессор, "
+        f"{'с частотным приводом (VSD)' if vsd else 'с фиксированной скоростью'}.",
+        f"Требуемая производительность FAD не меньше {calc.q_req.value} м³/мин при давлении {calc.p_c.value:g} бар; "
+        "выбери модель минимальной мощности, у которой FAD при этом давлении ≥ требуемого, запас не больше 40 %. "
+        "FAD бери из таблицы производителя именно для этого давления (или ближайшего большего).",
+    ]
+    if n1:
+        lines.append("Нужен резерв N+1: в reserve_compressor — такой же или меньший компрессор того же бренда.")
+    if not str(calc.redundancy.value).startswith("N+1"):
+        lines.append("reserve_compressor = null.")
+    lines += [
+        f"Допоборудование (бренды: {aux}):",
+        f"- ресивер ≈ {calc.receiver_l.value} л, рабочее давление ≥ {calc.p_c.value + 2:g} бар;",
+        "- циклонный влагоотделитель, предфильтр и коалесцентный фильтр с номиналом ≥ FAD выбранного компрессора;",
+    ]
+    if calc.dryer_min_m3min:
+        lines.append(f"- осушитель ({'адсорбционный' if calc.air_class and '.2.' in str(calc.air_class.value) else 'рефрижераторный'}) "
+                     f"номиналом ≥ {calc.dryer_min_m3min.value} м³/мин; если в паспорте есть поправочные коэффициенты — запиши их произведение в k_total;")
+    if carbon:
+        lines.append("- угольный фильтр с номиналом ≥ FAD компрессора;")
+    else:
+        lines.append("- carbon_filter = null;")
+    lines.append("- масло-водяной сепаратор конденсата по FAD компрессора(ов);")
+    lines.append("- контроллер группы компрессоров, если компрессоров два и больше, иначе controller = null.")
+    lines += [
+        "Цены (prices): для компрессора и каждой позиции допоборудования — 1–3 цены в РФ "
+        "(официальные дистрибьюторы, B2B-площадки; рубли, с НДС/без НДС/не указано) и 1–3 цены в Китае "
+        "(Alibaba, Made-in-China, 1688, сайты заводов; валюта, EXW/FOB, MOQ). Только та же модель. "
+        "Цена «по запросу» → on_request: true, price: null. Не нашёл — не добавляй запись.",
+        f"Если у бренда {brand} нет подходящей модели — found: false и причина в notes; другой бренд не подставляй.",
+        "Схема ответа:",
+        SCHEMA,
+    ]
+    return "\n".join(lines)
+
+
+def extract_json(text: str) -> dict:
+    """Берёт JSON из ответа модели: от первой «{» до последней «}» (модель иногда добавляет текст)."""
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ValueError("в ответе нет JSON")
+    return json.loads(m.group(0))
+
+
+Transport = Callable[[str, dict, dict, float], dict]
+
+
+def _http(url: str, headers: dict, payload: dict, timeout: float) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
+@dataclass
+class SearchResult:
+    brand: str
+    data: dict | None
+    step: str | None = None
+    tokens_in: int = 0
+    tokens_out: int = 0
+    searches: int = 0
+    attempts: list[dict] = field(default_factory=list)
+
+
+class WebSearcher:
+    def __init__(self, config_path: Path | None = None, transport: Transport | None = None, env: dict | None = None):
+        cfg = yaml.safe_load((config_path or ROOT / "config" / "models.yaml").read_text(encoding="utf-8"))
+        self.cfg = cfg["search"]
+        self.env = env if env is not None else os.environ
+        self.transport = transport or _http
+
+    def search(self, req: EquipmentRequest, calc: CalcResult, brand: str) -> SearchResult:
+        res = SearchResult(brand=brand, data=None)
+        payload_base = {
+            "max_tokens": int(self.cfg.get("max_tokens", 8000)),
+            "system": SYSTEM,
+            "messages": [{"role": "user", "content": build_prompt(req, calc, brand)}],
+            "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": int(self.cfg.get("max_searches", 8))}],
+        }
+        for step in self.cfg["steps"]:
+            key = self.env.get(step["api_key_env"]) or ""
+            if not key:
+                res.attempts.append({"step": step["name"], "error": "нет ключа"})
+                continue
+            headers = {"x-api-key": key, "Authorization": f"Bearer {key}",
+                       "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
+            try:
+                out = self.transport(step["url"], headers, {**payload_base, "model": step["model"]},
+                                     float(self.cfg.get("timeout_sec", 240)))
+                text = "\n".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
+                res.data = extract_json(text)
+                u = out.get("usage", {})
+                res.tokens_in, res.tokens_out = u.get("input_tokens", 0), u.get("output_tokens", 0)
+                res.searches = (u.get("server_tool_use") or {}).get("web_search_requests", 0)
+                res.step = step["name"]
+                return res
+            except Exception as e:  # noqa: BLE001 — любой сбой → следующий шаг
+                res.attempts.append({"step": step["name"], "error": f"{type(e).__name__}: {str(e)[:200]}"})
+        return res

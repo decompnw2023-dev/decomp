@@ -56,3 +56,20 @@ chains:
     - proxyapi/deepseek/deepseek-v3.2
     - beget/deepseek-v4-flash
     - yandex/yandexgpt/latest
+
+# Веб-поиск моделей и цен (модуль «Подбор», M3/M4/M6): встроенный инструмент Claude web_search.
+# Проверено 10.12.2026: работает напрямую и через ProxyAPI. Шаги по порядку, без ключа — пропуск.
+# Стоимость: токены модели + сам поиск (у Anthropic ≈ 10 $ за 1000 поисков — уточнить в тарифе).
+search:
+  max_searches: 8       # сколько поисков максимум на один бренд
+  max_tokens: 8000
+  timeout_sec: 240
+  steps:
+    - name: anthropic/claude-sonnet-5-5
+      url: https://api.anthropic.com/v1/messages
+      api_key_env: ANTHROPIC_API_KEY
+      model: claude-sonnet-5-5
+    - name: proxyapi/claude-sonnet-5-5
+      url: https://api.proxyapi.ru/anthropic/v1/messages
+      api_key_env: PROXYAPI_KEY
+      model: claude-sonnet-5-5

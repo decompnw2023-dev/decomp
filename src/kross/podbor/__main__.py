@@ -1,14 +1,45 @@
-"""Проверка расчёта из командной строки (без нейросети и Битрикс24).
+"""Модуль «Подбор» из командной строки (без Битрикс24).
 
-Пример (PowerShell, из D:\\decomp):
-  $env:PYTHONPATH="src"; python -m kross.podbor --brands "ELGi" --flow 13 --unit "м³/мин" --pressure 7 --duty 24/7
+Только расчёт (без интернета):
+  $env:PYTHONPATH="src"; py -m kross.podbor --brands "ELGi" --flow 13 --pressure 7 --duty 24/7
+Полный подбор с веб-поиском (нужен .env с ANTHROPIC_API_KEY или PROXYAPI_KEY; 1–3 минуты на бренд):
+  $env:PYTHONPATH="src"; py -m kross.podbor --brands "ELGi" --flow 13 --pressure 7 --duty 24/7 --search --save out\\podbor.json
+Повторно собрать текст из сохранённого поиска (без затрат):
+  $env:PYTHONPATH="src"; py -m kross.podbor --brands "ELGi" --flow 13 --pressure 7 --duty 24/7 --from out\\podbor.json
 """
 import argparse
+import json
+import os
+import sys
+from dataclasses import asdict
+from pathlib import Path
 
 from kross.podbor.calc import EquipmentRequest, calculate, render_calc_block
+from kross.podbor.pipeline import run_podbor
+from kross.podbor.search import SearchResult, WebSearcher
 
-p = argparse.ArgumentParser(description="Расчёт компрессорной станции (модуль «Подбор»)")
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def load_env() -> None:
+    """Читает .env в переменные окружения. Значения нигде не печатаются."""
+    f = ROOT / ".env"
+    if not f.exists():
+        return
+    for line in f.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            if v.strip():
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+p = argparse.ArgumentParser(description="Подбор компрессорной станции")
 p.add_argument("--brands", default="")
+p.add_argument("--brands-aux", default="", help="бренды допоборудования через запятую")
 p.add_argument("--flow", type=float)
 p.add_argument("--unit", default="м³/мин", choices=["м³/мин", "м³/ч", "л/мин", "л/с"])
 p.add_argument("--pressure", type=float)
@@ -18,8 +49,32 @@ p.add_argument("--duty", choices=["1 смена", "2 смены", "24/7"])
 p.add_argument("--temp", type=float)
 p.add_argument("--reserve", action="store_true")
 p.add_argument("--air-class")
+p.add_argument("--search", action="store_true", help="искать модели и цены в интернете (платно)")
+p.add_argument("--save", help="сохранить результат поиска в JSON")
+p.add_argument("--from", dest="from_json", help="собрать текст из сохранённого JSON поиска")
 a = p.parse_args()
-req = EquipmentRequest(brands=[b.strip() for b in a.brands.split(",") if b.strip()], flow=a.flow, flow_unit=a.unit,
+
+split = lambda s: [b.strip() for b in s.split(",") if b.strip()]  # noqa: E731
+req = EquipmentRequest(brands=split(a.brands), brands_aux=split(a.brands_aux), flow=a.flow, flow_unit=a.unit,
                        pressure_bar=a.pressure, flow_profile=a.profile, application=a.application, duty=a.duty,
                        room_temp_c=a.temp, need_reserve=a.reserve, air_class=a.air_class)
-print(render_calc_block(calculate(req)))
+
+if not a.search and not a.from_json:
+    print(render_calc_block(calculate(req)))
+    sys.exit(0)
+
+cached = None
+if a.from_json:
+    cached = [SearchResult(**x) for x in json.loads(Path(a.from_json).read_text(encoding="utf-8"))]
+else:
+    load_env()
+res = run_podbor(req, None if cached is not None else WebSearcher(), cached=cached)
+print(res.text)
+print("\n--- служебное ---")
+for s in res.searches:
+    print(f"{s.brand}: ответил {s.step or '—'}, поисков {s.searches}, токены {s.tokens_in}/{s.tokens_out}"
+          + (f", неудачи: {s.attempts}" if s.attempts else ""))
+if a.save and res.searches:
+    Path(a.save).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.save).write_text(json.dumps([asdict(s) for s in res.searches], ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"поиск сохранён: {a.save}")
