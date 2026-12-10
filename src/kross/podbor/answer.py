@@ -267,6 +267,12 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         v.append(f"Конденсатоотводчики: {conds} шт ≈ (компрессоры, если нет встроенных, ресивер, осушитель, фильтры)")
         variants.append("\n".join(v))
 
+        if not (d.get("prices") or []):
+            pr = [f"\nЦЕНЫ {c.brand}: поиск цен в интернете выключен или ничего не нашёл — цены по запросу производителю"]
+            pr.append(f"\nЗАПРОС ЦЕН {c.brand} (скопировать в запрос производителю)")
+            pr += request_list(d)
+            prices.append("\n".join(pr))
+            continue
         pr = [f"\nЦЕНЫ {c.brand} — ориентир рынка из интернета, дата обращения {today:%d.%m.%Y}; точная цена — по запросу производителю"]
         keys = ["compressor"] + (["reserve_compressor"] if d.get("reserve_compressor") else []) + [k for k, *_ in ITEMS if d.get(k)]
         for key in keys:

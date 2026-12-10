@@ -151,7 +151,7 @@ class WebSearcher:
         self.env = env if env is not None else os.environ
         self.transport = transport or _http
 
-    def search(self, req: EquipmentRequest, calc: CalcResult, brand: str) -> SearchResult:
+    def search(self, req: EquipmentRequest, calc: CalcResult, brand: str, prices: bool | None = None) -> SearchResult:
         """Заход 1 — модели оборудования; заход 2 — цены на найденные модели."""
         res = SearchResult(brand=brand, data=None)
         self.progress(f"{brand}: заход 1 — ищу модели оборудования…")
@@ -164,7 +164,9 @@ class WebSearcher:
             return res
         items = {k: v["model"] for k, v in data.items()
                  if isinstance(v, dict) and v.get("model") and k not in ("prices",)}
-        if items:
+        if prices is None:
+            prices = bool(self.cfg.get("prices_enabled", False))
+        if items and prices:
             self.progress(f"{brand}: заход 2 — ищу цены на {len(items)} поз.…")
             pr = self._ask(res, build_price_prompt(brand, items), int(self.cfg.get("max_searches_prices", 10)))
             if pr:

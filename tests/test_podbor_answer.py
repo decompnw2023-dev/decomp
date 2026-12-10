@@ -157,7 +157,8 @@ def test_item_without_model_not_confirmed():
 
 
 def test_zero_total_not_shown_as_confirmed():
-    t = run(req(), data(prices=[])).text
+    only_request = [{"item": "receiver", "market": "RF", "price": None, "on_request": True, "url": U + "p4"}]
+    t = run(req(), data(prices=only_request)).text
     assert "Итого подтверждённое РФ: — нет подтверждённых цен" in t
 
 
@@ -182,7 +183,7 @@ def test_two_passes_equipment_then_prices():
 
     s = WebSearcher(transport=transport, env={"ANTHROPIC_API_KEY": "k"})
     r = req()
-    res = run_podbor(r, s)
+    res = run_podbor(r, s, prices=True)
     assert len(prompts) == 2 and "TEST-75V" in prompts[1] and "Цены сейчас не ищи" in prompts[0]
     assert res.totals_rf["TESTBRAND"] == 2500000
     assert res.searches[0].searches == 6 and res.searches[0].tokens_in == 200
@@ -207,3 +208,16 @@ def test_dryer_prompt_uses_compressor_fad():
     r = req()
     pr = build_prompt(r, calculate(r), "TESTBRAND")
     assert "FAD выбранного компрессора / 0.8" in pr
+
+
+def test_prices_off_by_default_one_pass():
+    import json as _j
+    prompts = []
+
+    def transport(url, headers, payload, timeout):
+        prompts.append(1)
+        return {"content": [{"type": "text", "text": _j.dumps(data(prices=[]))}], "usage": {}}
+
+    res = run_podbor(req(), WebSearcher(transport=transport, env={"ANTHROPIC_API_KEY": "k"}))
+    assert len(prompts) == 1
+    assert "цены по запросу производителю" in res.text and "ЗАПРОС ЦЕН TESTBRAND" in res.text

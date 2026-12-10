@@ -21,13 +21,13 @@ class PodborResult:
 
 
 def run_podbor(req: EquipmentRequest, searcher: WebSearcher | None, version: int = 1,
-               cached: list[SearchResult] | None = None) -> PodborResult:
+               cached: list[SearchResult] | None = None, prices: bool | None = None) -> PodborResult:
     calc = calculate(req)
     searches: list[SearchResult] = []
     if calc.ok:
         if cached is not None:
             searches = cached
         elif searcher is not None:
-            searches = [searcher.search(req, calc, b) for b in req.brands]
+            searches = [searcher.search(req, calc, b, prices=prices) for b in req.brands]
     parts, totals = render(req, calc, searches, version=version)
     return PodborResult(parts, totals, searches, version)

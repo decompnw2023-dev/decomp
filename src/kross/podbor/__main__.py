@@ -50,6 +50,7 @@ p.add_argument("--temp", type=float)
 p.add_argument("--reserve", action="store_true")
 p.add_argument("--air-class")
 p.add_argument("--search", action="store_true", help="искать модели и цены в интернете (платно)")
+p.add_argument("--prices", action="store_true", help="ещё и искать ориентир цен (дороже примерно вдвое)")
 p.add_argument("--save", help="сохранить результат поиска в JSON")
 p.add_argument("--from", dest="from_json", help="собрать текст из сохранённого JSON поиска")
 a = p.parse_args()
@@ -71,7 +72,7 @@ else:
 import time
 t0 = time.time()
 prog = lambda m: print(f"[{int(time.time() - t0)} с] {m}", flush=True)  # noqa: E731
-res = run_podbor(req, None if cached is not None else WebSearcher(progress=prog), cached=cached)
+res = run_podbor(req, None if cached is not None else WebSearcher(progress=prog), cached=cached, prices=True if a.prices else None)
 print(res.text)
 print("\n--- служебное ---")
 for s in res.searches:
