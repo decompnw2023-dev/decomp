@@ -173,6 +173,27 @@ def _price(p: dict, cn: bool) -> str:
     return f"{val}{', ' + extra if extra else ''}, {p['url']}"
 
 
+def request_list(d: dict) -> list[str]:
+    """Позиции станции для запроса цены у производителя: модель и количество (без данных клиента)."""
+    out = []
+    comp = d.get("compressor") or {}
+    if comp.get("model"):
+        n = 2 if (d.get("reserve_compressor") or {}).get("model") == comp.get("model") else 1
+        out.append(f"- Компрессор {comp['model']} — {n} шт")
+        res = d.get("reserve_compressor") or {}
+        if res.get("model") and n == 1:
+            out.append(f"- Компрессор {res['model']} (резерв) — 1 шт")
+    for key, name, param, unit in ITEMS:
+        it = d.get(key)
+        if it and it.get("model"):
+            out.append(f"- {name} {it['model']} — 1 шт")
+        elif it is not None or key in ("receiver", "dryer", "prefilter", "coalescing_filter"):
+            if key in ("carbon_filter", "controller") and not it:
+                continue
+            out.append(f"- {name} — модель подобрать производителю" + (f" (≥ {_n(_num(it.get(param)))} {unit})" if it and param and _num(it.get(param)) else ""))
+    return out
+
+
 def upsell(req: EquipmentRequest, calc: CalcResult, checks: list[BrandCheck]) -> list[str]:
     n1 = str(calc.redundancy.value).startswith("N+1")
     kw = max((_num((c.data or {}).get("compressor", {}).get("kw")) or 0) for c in checks) if checks else 0
@@ -243,7 +264,7 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         v.append(f"Конденсатоотводчики: {conds} шт ≈ (компрессоры, если нет встроенных, ресивер, осушитель, фильтры)")
         variants.append("\n".join(v))
 
-        pr = [f"\nЦЕНЫ {c.brand} (дата обращения {today:%d.%m.%Y})"]
+        pr = [f"\nЦЕНЫ {c.brand} — ориентир рынка из интернета, дата обращения {today:%d.%m.%Y}; точная цена — по запросу производителю"]
         keys = ["compressor"] + (["reserve_compressor"] if d.get("reserve_compressor") else []) + [k for k, *_ in ITEMS if d.get(k)]
         for key in keys:
             rf = c.prices_rf.get(key, [])
@@ -254,6 +275,8 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         total = (f"{c.total_rf:,.0f}".replace(",", " ") + " ₽ ✅ (по минимальной цене со ссылкой)") if c.total_rf else "— нет подтверждённых цен"
         pr.append(f"Итого подтверждённое РФ: {total}. Без цены: {len(c.no_price)} поз."
                   f"{' (' + ', '.join(c.no_price) + ')' if c.no_price else ''}. Монтаж, обвязка, вентиляция не учтены.")
+        pr.append(f"\nЗАПРОС ЦЕН {c.brand} (скопировать в запрос производителю)")
+        pr += request_list(d)
         prices.append("\n".join(pr))
 
     up = upsell(req, calc, checks)

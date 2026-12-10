@@ -186,3 +186,13 @@ def test_two_passes_equipment_then_prices():
     assert len(prompts) == 2 and "TEST-75V" in prompts[1] and "Цены сейчас не ищи" in prompts[0]
     assert res.totals_rf["TESTBRAND"] == 2500000
     assert res.searches[0].searches == 6 and res.searches[0].tokens_in == 200
+
+
+def test_request_list_for_manufacturer():
+    d = data()
+    d["dryer"] = None
+    t = run(req(), d).text
+    assert "ЗАПРОС ЦЕН TESTBRAND" in t
+    assert "- Компрессор TEST-75V — 2 шт" in t
+    assert "- Осушитель — модель подобрать производителю" in t
+    assert "ориентир рынка" in t
