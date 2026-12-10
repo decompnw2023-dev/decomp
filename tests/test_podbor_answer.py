@@ -227,3 +227,14 @@ def test_small_dryer_not_in_request_list():
     t = run(req(), data(dryer_flow=14, prices=[])).text   # 14 × 0,8 = 11,2 < 12,5
     assert "- Осушитель — подобрать производителю на ≥ 15,6 м³/мин номинала (TEST-D маловат)" in t
     assert "- Осушитель TEST-D — 1 шт" not in t
+
+
+def test_builtin_separator_skips_cyclone():
+    d = data(prices=[])
+    d["compressor"]["builtin_separator"] = True
+    d["separator"] = None
+    t = run(req(), d).text
+    assert "Влагоотделитель: встроен в компрессор, отдельный не нужен" in t
+    assert "- Влагоотделитель" not in t
+    r = req()
+    assert "builtin_separator = true" in build_prompt(r, calculate(r), "TESTBRAND")

@@ -199,6 +199,8 @@ def request_list(d: dict, room_temp_c: float | None = None) -> list[str]:
             continue
         if it and it.get("model"):
             out.append(f"- {name} {it['model']} — 1 шт")
+        elif key == "separator" and comp.get("builtin_separator"):
+            continue
         elif it is not None or key in ("receiver", "dryer", "prefilter", "coalescing_filter"):
             if key in ("carbon_filter", "controller") and not it:
                 continue
@@ -266,6 +268,9 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
             if key == "carbon_filter" and not d.get(key):
                 continue
             if key == "controller" and not d.get(key):
+                continue
+            if key == "separator" and not d.get(key) and (d.get("compressor") or {}).get("builtin_separator"):
+                v.append("Влагоотделитель: встроен в компрессор, отдельный не нужен")
                 continue
             extra = ""
             if key == "dryer" and d.get(key):

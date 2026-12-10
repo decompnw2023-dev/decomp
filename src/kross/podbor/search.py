@@ -24,7 +24,7 @@ SCHEMA = """{
   "brand": "бренд",
   "found": true,
   "compressor": {"model": "", "kw": 0, "fad_m3min": 0, "at_bar": 0, "max_bar": 0,
-                 "regulation": "VSD|fixed", "cooling": "air|water", "url": "", "source_year": null},
+                 "regulation": "VSD|fixed", "cooling": "air|water", "builtin_separator": false, "url": "", "source_year": null},
   "reserve_compressor": null,
   "receiver": {"model": "", "volume_l": 0, "max_bar": 0, "url": ""},
   "separator": {"model": "", "flow_m3min": 0, "url": ""},
@@ -73,7 +73,9 @@ def build_prompt(req: EquipmentRequest, calc: CalcResult, brand: str) -> str:
     lines += [
         f"Допоборудование (бренды: {aux}):",
         f"- ресивер ≈ {calc.receiver_l.value} л, рабочее давление ≥ {calc.p_c.value + 2:g} бар;",
-        "- циклонный влагоотделитель, предфильтр и коалесцентный фильтр с номиналом ≥ FAD выбранного компрессора;",
+        "- циклонный влагоотделитель — только если у компрессора нет встроенного; если встроенный есть, "
+        "compressor.builtin_separator = true и separator = null;",
+        "- предфильтр и коалесцентный фильтр с номиналом ≥ FAD выбранного компрессора;",
     ]
     if calc.dryer_min_m3min:
         k = round(float(calc.q_req.value) / float(calc.dryer_min_m3min.value), 2)
