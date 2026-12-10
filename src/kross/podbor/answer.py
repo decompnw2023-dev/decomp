@@ -278,7 +278,9 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
                 flow = _num(d[key].get("flow_m3min"))
                 kk = k or dryer_k_total(req.room_temp_c if req.room_temp_c is not None else DEFAULT_ROOM_TEMP_C)
                 if flow is not None and kk:
-                    extra = f" с поправками → {_n(flow * kk)} м³/мин" + ("" if k else " (K ≈ оценка, уточнить по паспорту)")
+                    need = _num(d["compressor"].get("fad_m3min"))
+                    extra = f" с поправками → {_n(flow * kk)} м³/мин" + (f" (нужно ≥ {_n(need)})" if need else "") \
+                        + (f", K={_n(k)} по паспорту" if k else " (K ≈ оценка, уточнить по паспорту)")
             v.append(_item_line(name, d.get(key), param, unit, extra))
         conds = 1 + (1 if d.get("reserve_compressor") else 0) + 1 + 1 + sum(1 for k in ("prefilter", "coalescing_filter", "carbon_filter") if d.get(k))
         v.append(f"Конденсатоотводчики: {conds} шт ≈ (компрессоры, если нет встроенных, ресивер, осушитель, фильтры)")

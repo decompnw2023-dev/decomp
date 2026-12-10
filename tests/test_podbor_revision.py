@@ -96,3 +96,17 @@ def test_pii_scrubbed_before_llm():
     revise(state(), "клиент просил, тел +7 (900) 123-45-67, mail a@b.ru", llm, FakeSearcher())
     assert "123-45-67" not in llm.seen[0] and "a@b.ru" not in llm.seen[0]
     assert scrub("x@y.com 89001234567") == "[удалено] [удалено]"
+
+
+def test_replacement_drops_stale_notes_and_puts_new_first():
+    s0 = state()
+    s0["searches"][0]["data"]["notes"] = ["Осушитель TEST-D маловат", "другое примечание"]
+    s1, _ = revise(s0, "замени осушитель", FakeLLM({"params": {}, "replace": [{"item": "dryer", "requirement": "больше"}]}), FakeSearcher())
+    notes = s1["searches"][0]["data"]["notes"]
+    assert "Осушитель TEST-D маловат" not in notes and notes[-1] == "другое примечание"
+
+
+def test_dryer_line_shows_requirement():
+    from test_podbor_answer import run
+    t = run(req(), data(prices=[])).text
+    assert "(нужно ≥ 12,5)" in t

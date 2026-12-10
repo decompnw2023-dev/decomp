@@ -180,8 +180,10 @@ def apply_revision(state: dict, ops: dict, searcher: WebSearcher | None) -> tupl
                 s["searches"] = s.get("searches", 0) + tmp.searches
                 found = (ans or {}).get("item")
                 d.setdefault("notes", [])
-                d["notes"] += [f"замена: {n}" for n in (ans or {}).get("notes") or []]
+                d["notes"] = [f"замена: {n}" for n in (ans or {}).get("notes") or []] + d["notes"]   # свежие — первыми
             if found and found.get("model"):
+                if old:   # примечания про заменённую модель устарели
+                    d["notes"] = [n for n in d.get("notes", []) if old not in n or n.startswith("замена:")]
                 d[item] = found
                 changes.append(f"{s['brand']}: «{PRICE_NAMES[item]}» {old or '—'} → {found['model']} ({r.get('requirement')})")
             else:

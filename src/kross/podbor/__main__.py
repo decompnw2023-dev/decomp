@@ -90,6 +90,8 @@ if a.revise:
     print("\n\n".join(st2.pop("text_parts")))
     Path(a.state).write_text(json.dumps(st2, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\n--- служебное ---\nверсия {st2['version']} сохранена: {a.state}")
+    for x in st2["searches"]:
+        print(f"{x['brand']}: всего поисков {x.get('searches', 0)}, токены {x.get('tokens_in', 0)}/{x.get('tokens_out', 0)} (с первой версии)")
     sys.exit(0)
 
 if not a.search and not a.from_json:
