@@ -8,7 +8,10 @@
 - ветка: «Подбор оборудования» (HTTP к сервису http://podbor:8000/podbor, до 15 минут)
   → «Запись подбора в Bitrix24» (crm.item.update тем же вебхуком) → «Журнал подбора» → agent_runs;
 - в «Настройки — API и вебхук» добавлен kross_api_token (заглушка __KROSS_API_TOKEN__);
-- вебхук отвечает Битриксу сразу (подбор идёт минуты, робот не должен ждать).
+- вебхук отвечает Битриксу сразу (подбор идёт минуты, робот не должен ждать);
+- запросы ветки запчастей к Claude идут через адрес из настройки anthropic_url (по умолчанию ProxyAPI:
+  с российского сервера api.anthropic.com не отвечает); ключ — ключ ProxyAPI в anthropic_api_key;
+  модель — claude-sonnet-5-5 (проверена 10.12.2026 через ProxyAPI).
 Существующие узлы запчастей не меняются. Секретов скрипт не добавляет — только заглушки.
 """
 from __future__ import annotations
@@ -21,6 +24,8 @@ import uuid
 EQUIP_ID = "1584"          # «Тип заявки» = Оборудование (config/bitrix_fields.yaml)
 F_TYPE = "ufCrm18TipZayavki"
 SERVICE_URL = "http://podbor:8000/podbor"
+ANTHROPIC_URL = "https://api.proxyapi.ru/anthropic/v1/messages"
+CLAUDE_MODEL = "claude-sonnet-5-5"
 
 
 def node(name, typ, ver, pos, params, **extra):
@@ -41,6 +46,22 @@ def main(src: str, dst: str) -> None:
     st = N["Настройки — API и вебхук"]["parameters"]["assignments"]["assignments"]
     if not any(a["name"] == "kross_api_token" for a in st):
         st.append({"id": str(uuid.uuid4()), "name": "kross_api_token", "type": "string", "value": "__KROSS_API_TOKEN__"})
+
+    if not any(a["name"] == "anthropic_url" for a in st):
+        st.append({"id": str(uuid.uuid4()), "name": "anthropic_url", "type": "string", "value": ANTHROPIC_URL})
+    for a in st:
+        if a["name"] == "claude_model":
+            a["value"] = CLAUDE_MODEL
+        if a["name"] == "anthropic_api_key":
+            a["value"] = "__PROXYAPI_KEY__"
+    for nm in ("Запрос к Claude (идентификация)", "Распознать шильду"):
+        if nm in N:
+            prm = N[nm]["parameters"]
+            prm["url"] = "={{ $('Настройки — API и вебхук').item.json.anthropic_url }}"
+            hs = prm.setdefault("headerParameters", {"parameters": []})["parameters"]
+            if not any(h["name"].lower() == "authorization" for h in hs):
+                hs.append({"name": "Authorization",
+                           "value": "=Bearer {{ $('Настройки — API и вебхук').item.json.anthropic_api_key }}"})
 
     # 2. вебхук отвечает сразу
     N["Webhook: новая заявка"]["parameters"]["responseMode"] = "onReceived"
