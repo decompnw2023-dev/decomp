@@ -24,7 +24,7 @@
 | Ноутбук `D:\backups` | `backup.tar` (старый сервер, 21.10, 15,2 ГБ, sha256 `b0f34289…630df567`); `atlas_catalog_2026-10-21.dump` (5,4 МБ, sha256 `f5002c6e…160ea`) | `backup.tar` — зашифрованная копия в бакете `archive/` (с 10.12); дамп 21.10 — копия на сервере `/opt/kross/backups/` и внутри `backup.tar` |
 | Сервер `/opt/kross` (90.156.168.17, `ssh decomp`) | Копия Git (только чтение); `infra/.env` (пароли базы, ключ n8n, KROSS_API_TOKEN, ключи нейросетей, права 600) | Пароли — в Bitwarden; `N8N_ENCRYPTION_KEY` — ⚠️ проверить, что в Bitwarden |
 | Сервер, Postgres `atlas_catalog` | Каталог 251 273, связи 804 534, источники 2 566, история ответов 1 061, журнал agent_runs (растёт) | Ночной бэкап (с 10.12) |
-| Сервер, база n8n | Рабочий workflow v14 (с ключами; после импорта вручную добавлено поле `claude_model`, опубликован) | Ночной бэкап (дамп + экспорт JSON, зашифровано); ⚠️ без ключей в `legacy/n8n/` — ещё нет |
+| Сервер, база n8n | Рабочий workflow v14 (с ключами; после импорта вручную добавлено поле `claude_model`, опубликован) | Ночной бэкап (дамп + экспорт JSON, зашифровано); без ключей — в Git: `legacy/n8n/kross-v14-live.sanitized.json` (экспорт 11.12) |
 | Сервер, том `podbor_state` | Состояние подборов для правок (JSON по заявкам) | Ночной бэкап (с 10.12) |
 | Сервер `/opt/kross/backups/` | Дамп 21.10 + 4 страховочных дампа 10.12; `nightly/` — ночные архивы `kross_<дата>.tar.age` (14 дней), журнал `nightly.log` | Ночные архивы — и в Яндекс Object Storage |
 | Яндекс Object Storage, бакет `decomp-kross-backup` | `kross/` — ночные архивы (atlas_catalog, n8n, workflow, podbor_state, infra/.env — одним файлом, зашифровано age); `archive/backup_2026-10-21.tar.age` — старый бэкап сервера 21.10 (15,25 ГБ, зашифрован тем же ключом age, MD5 сверен с ноутбуком) | Вне Beget (РФ); блокировка объектов от удаления; расшифровка — ключом из Bitwarden |
@@ -39,7 +39,7 @@
 ## Что осталось сделать
 **Срочно — защита от потери данных (уже теряли всё после 21.10):**
 1. ✅ Ночные бэкапы работают (10.12): cron deploy `30 0 * * *` (03:30 МСК) → `infra/backup/nightly.sh` → архив age на сервере (14 дней) и в Яндекс Object Storage; первый прогон и расшифровка на ноутбуке проверены. С 11.12 — уведомления в Telegram (бот, личный чат владельца): при сбое сразу, по воскресеньям «в порядке»; проверка — `nightly.sh --test-notify`. Осталось: копия на ноутбук раз в неделю (`docs/runbooks/backup_i_vosstanovlenie.md`), проверка восстановления раз в месяц.
-2. Экспорт рабочего workflow из n8n в `legacy/n8n/` без ключей — после каждой правки в n8n: `scripts/sanitize_workflow.py` (экспорт берётся из n8n на сервере).
+2. ✅ Рабочий workflow в Git без ключей (11.12): `legacy/n8n/kross-v14-live.sanitized.json`. Повторять после каждой правки в n8n: экспорт на сервере (`n8n export:workflow`) → ноутбук → `scripts/sanitize_workflow.py` → коммит; сырой экспорт сразу удалять.
 3. ✅ `backup.tar` — зашифрованная копия в бакете Яндекса, `archive/` (10.12). Осталось: сохранить `N8N_ENCRYPTION_KEY` в Bitwarden.
 4. Мониторинг: UptimeRobot на n8n.decompnw.ru и на ответ калькулятора.
 
@@ -69,7 +69,7 @@ config/                      models.yaml (нейросети, веб-поиск)
 docs/handoff/                сводки v6–v14 (v14 — последняя); docs/prompts/ — промпт «Подбор»
 docs/runbooks/               защита сервера, шаг 0
 infra/                       docker-compose (postgres, n8n, podbor), Dockerfile калькулятора, nginx
-legacy/n8n/                  workflow v13 и v14 (без ключей); legacy/n8n_nodes/ — код узлов Кросса
+legacy/n8n/                  workflow без ключей: kross-v14-live — рабочий (экспорт из n8n), v14 — выход скрипта, v13 — исходник; legacy/n8n_nodes/ — код узлов Кросса
 scripts/                     add_podbor_branch.py (v13 → v14), check_providers.py, check_vision.py
 src/kross/podbor/            расчёт, веб-поиск, проверка, ответ, правки; src/kross/service/ — калькулятор
 src/kross/llm/, bitrix/      клиент нейросетей; разбор карточки 1056
