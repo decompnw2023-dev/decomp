@@ -47,7 +47,7 @@ ln -sfn "$(basename "$ARCH")" "$OUT/latest.tar.age"
 log "архив $(basename "$ARCH") $(du -h "$ARCH" | cut -f1)"
 
 if [ -n "${BACKUP_S3_BUCKET:-}" ]; then
-  RCLONE_CONFIG_YC_TYPE=s3 RCLONE_CONFIG_YC_PROVIDER=Other RCLONE_CONFIG_YC_ENDPOINT=https://storage.yandexcloud.net \
+  RCLONE_CONFIG=/dev/null RCLONE_CONFIG_YC_TYPE=s3 RCLONE_CONFIG_YC_PROVIDER=Other RCLONE_CONFIG_YC_ENDPOINT=https://storage.yandexcloud.net \
   RCLONE_CONFIG_YC_REGION=ru-central1 RCLONE_CONFIG_YC_ACCESS_KEY_ID="$BACKUP_S3_KEY_ID" \
   RCLONE_CONFIG_YC_SECRET_ACCESS_KEY="$BACKUP_S3_SECRET" RCLONE_CONFIG_YC_NO_CHECK_BUCKET=true \
     rclone copy "$ARCH" "yc:$BACKUP_S3_BUCKET/kross/" --s3-no-head 2>>"$LOG" || fail "отправка в Object Storage"
