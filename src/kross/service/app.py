@@ -87,7 +87,7 @@ def handle_podbor(body: dict, store: StateStore, searcher, llm) -> dict:
             store.put(item_id, new)
             action, version = "revision", new["version"]
         else:
-            res = run_podbor(req, searcher)
+            res = run_podbor(req, searcher, llm=llm)
             parts, totals, version = res.parts, res.totals_rf, 1
             if res.searches:
                 store.put(item_id, new_state(req, res.searches))

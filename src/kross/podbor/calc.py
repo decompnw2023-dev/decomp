@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 STANDARD_PRESSURES_BAR = [7.5, 8.0, 10.0, 13.0]
 RECEIVER_SIZES_L = [500, 900, 1000, 1500, 2000, 3000, 5000]
+FLOW_PROFILE_FIXED = "Задана заказчиком (без запаса)"   # значение поля «Характер расхода»
 NETWORK_LOSS_BAR = 1.0
 DEFAULT_ROOM_TEMP_C = 35.0
 
@@ -44,6 +45,7 @@ class EquipmentRequest:
     brands_aux: list[str] = field(default_factory=list)
     wishes: str = ""
     revision: str = ""
+    constraints: dict = field(default_factory=dict)   # требования из «Пожеланий» (wishes.py), применяет код
 
 
 @dataclass
@@ -76,6 +78,12 @@ class CalcResult:
     receiver_l: Value | None = None
     dryer_min_m3min: Value | None = None
     air_class: Value | None = None
+    fad_range: tuple[float, float] | None = None   # производительность компрессора задана заказчиком
+    receivers_count: int = 1
+    separators_count: int = 0      # >0 — отдельные циклонные сепараторы по ТЗ, даже если есть встроенный
+    dryers_count: int = 1
+    oil_free: bool = False
+    out_of_scope: list[str] = field(default_factory=list)
 
 
 def _n(x: float) -> str:
@@ -145,8 +153,10 @@ def calculate(req: EquipmentRequest) -> CalcResult:
         return r
 
     # M1 — допущения
+    cons = req.constraints or {}
+    fixed = req.flow_profile == FLOW_PROFILE_FIXED or bool(cons.get("fad_range_m3min"))
     profile = req.flow_profile if req.flow_profile in ("Постоянный", "Пиковый") else None
-    if profile is None:
+    if profile is None and not fixed:
         r.assumptions.append("характер расхода не указан — считаем как пиковый одновременный, запас 25 %")
     temp = req.room_temp_c
     if temp is None:
@@ -156,9 +166,24 @@ def calculate(req: EquipmentRequest) -> CalcResult:
         r.warnings.append(f"расход {q:.2f} м³/мин при работе 24/7 выглядит слишком малым — проверьте единицы")
 
     # M2 — требуемый FAD
-    r.reserve_pct = 20 if profile else 25
-    q_req = q * (1 + r.reserve_pct / 100)
-    r.q_req = Value(round(q_req, 2), "≈", f"{_n(q)} × (1 + {r.reserve_pct} %)")
+    if fixed:
+        r.reserve_pct = 0
+        rng = cons.get("fad_range_m3min")
+        if rng:
+            lo, hi = rng
+            r.fad_range = (lo, hi)
+            q_req = hi
+            r.q_req = Value(round(q_req, 2), "✅", f"задано заказчиком: {_n(lo)}–{_n(hi)} м³/мин, без запаса")
+            if abs(hi - q) > 0.01:
+                r.warnings.append(f"в поле «Расход» {_n(q)} м³/мин, а в ТЗ производительность {_n(lo)}–{_n(hi)} м³/мин — взято из ТЗ")
+        else:
+            q_req = q
+            r.fad_range = (round(q * 0.9, 2), round(q * 1.1, 2))
+            r.q_req = Value(round(q_req, 2), "✅", "задано заказчиком, без запаса (допуск ±10 %)")
+    else:
+        r.reserve_pct = 20 if profile else 25
+        q_req = q * (1 + r.reserve_pct / 100)
+        r.q_req = Value(round(q_req, 2), "≈", f"{_n(q)} × (1 + {r.reserve_pct} %)")
 
     # давление компрессора
     p_c, in_row = compressor_pressure(req.pressure_bar)
@@ -186,7 +211,31 @@ def calculate(req: EquipmentRequest) -> CalcResult:
     # ресивер (по требуемому FAD, до выбора модели)
     q_lps = q_req * 1000 / 60
     vol, raw = receiver_volume_l(q_lps, vsd)
-    r.receiver_l = Value(vol, "≈", f"по формуле {raw:.0f} л{' × 45 % для VSD' if vsd else ''}, вверх до ряда; рабочее давление ≥ {p_c + 2:g} бар")
+    rc = cons.get("receivers")
+    if rc:
+        n = rc["count"]
+        r.receivers_count = n
+        total = rc.get("total_l")
+        need_total = max(total or 0, vol)
+        per = next((s_ for s_ in RECEIVER_SIZES_L if s_ * n >= need_total - 1e-9), int(math.ceil(need_total / n / 100) * 100))
+        basis = f"по ТЗ: {n} шт" + (f", суммарно не менее {total:g} л" if total else "") + f"; по формуле нужно {raw:.0f} л"
+        if total and vol > total:
+            r.warnings.append(f"по расчёту ресиверов нужно {vol} л, больше, чем в ТЗ ({total:g} л) — взят больший объём")
+        r.receiver_l = Value(per, "✅", f"{basis}; рабочее давление ≥ {p_c + 2:g} бар")
+    else:
+        r.receiver_l = Value(vol, "≈", f"по формуле {raw:.0f} л{' × 45 % для VSD' if vsd else ''}, вверх до ряда; рабочее давление ≥ {p_c + 2:g} бар")
+    r.warnings += list(cons.get("parse_warnings", []))
+    r.separators_count = cons.get("separators_count", 0)
+    r.dryers_count = cons.get("dryers_count", 1)
+    r.out_of_scope = list(cons.get("out_of_scope", []))
+    for c in cons.get("contradictions", []):
+        r.warnings.insert(0, f"ПРОТИВОРЕЧИЕ В ТЗ: {c} — уточнить у заказчика до КП")
+    if cons.get("climate"):
+        r.warnings.append(f"исполнение по ТЗ: {cons['climate']} — проверить у производителя (температура, обогрев)")
+    if cons.get("pressure_range_bar"):
+        lo, hi = cons["pressure_range_bar"]
+        if not (lo - 1e-9 <= p_c <= hi + 1e-9):
+            r.warnings.append(f"давление компрессора {p_c:g} бар вне диапазона ТЗ {_n(lo)}–{_n(hi)} бар")
 
     # осушитель
     k = dryer_k_total(temp)
@@ -203,6 +252,9 @@ def calculate(req: EquipmentRequest) -> CalcResult:
         if not req.application:
             r.assumptions.append("применение не указано — класс воздуха 2.4.2")
         r.air_class = Value(cls, "≈", f"{req.application or 'применение не указано'}: {what}")
+    r.oil_free = str(r.air_class.value).endswith(".0") or cons.get("oil_free") is True
+    if r.oil_free and not str(r.air_class.value).endswith(".0"):
+        r.warnings.append(f"в ТЗ требуется безмасляный воздух, а класс воздуха {r.air_class.value} — подбор безмасляного компрессора")
     if req.application == "Пищевое":
         r.warnings.append("пищевое производство: класс 0 по маслу — подбор проверяет инженер")
 

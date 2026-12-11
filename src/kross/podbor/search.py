@@ -29,7 +29,7 @@ SCHEMA = """{
   "receiver": {"model": "", "volume_l": 0, "max_bar": 0, "url": ""},
   "separator": {"model": "", "flow_m3min": 0, "url": ""},
   "prefilter": {"model": "", "flow_m3min": 0, "url": ""},
-  "dryer": {"model": "", "type": "refrigerated|adsorption", "flow_m3min": 0, "k_total": null, "url": ""},
+  "dryer": {"model": "", "type": "refrigerated|adsorption", "flow_m3min": 0, "k_total": null, "k_includes_temperature": false, "url": ""},
   "coalescing_filter": {"model": "", "flow_m3min": 0, "url": ""},
   "carbon_filter": null,
   "oil_water_separator": {"model": "", "flow_m3min": 0, "url": ""},
@@ -55,16 +55,20 @@ SYSTEM = (
 def build_prompt(req: EquipmentRequest, calc: CalcResult, brand: str) -> str:
     vsd = str(calc.regulation.value).startswith("VSD")
     n1 = str(calc.redundancy.value).startswith("N+1")
-    oil_free = calc.air_class and str(calc.air_class.value).endswith(".0")
+    oil_free = calc.oil_free or (calc.air_class and str(calc.air_class.value).endswith(".0"))
     carbon = calc.air_class and str(calc.air_class.value).endswith(".1")
     aux = ", ".join(req.brands_aux) if req.brands_aux else "тот же бренд, если есть, иначе распространённые в РФ"
     lines = [
         f"Бренд компрессора: {brand}.",
         f"Нужен {'безмасляный' if oil_free else 'маслозаполненный'} винтовой компрессор, "
         f"{'с частотным приводом (VSD)' if vsd else 'с фиксированной скоростью'}.",
-        f"Требуемая производительность FAD не меньше {calc.q_req.value} м³/мин при давлении {calc.p_c.value:g} бар; "
-        "выбери модель минимальной мощности, у которой FAD при этом давлении ≥ требуемого, запас не больше 40 %. "
-        "FAD бери из таблицы производителя именно для этого давления (или ближайшего большего).",
+        (f"Производительность FAD задана заказчиком: от {calc.fad_range[0]:g} до {calc.fad_range[1]:g} м³/мин при давлении "
+         f"{calc.p_c.value:g} бар. Выбери модель, у которой FAD при этом давлении попадает в этот диапазон (ближе к верхней границе); "
+         "модель с FAD больше верхней границы не подходит. "
+         if calc.fad_range else
+         f"Требуемая производительность FAD не меньше {calc.q_req.value} м³/мин при давлении {calc.p_c.value:g} бар; "
+         "выбери модель минимальной мощности, у которой FAD при этом давлении ≥ требуемого, запас не больше 40 %. ")
+        + "FAD бери из таблицы производителя именно для этого давления (или ближайшего большего).",
     ]
     if n1:
         lines.append("Нужен резерв N+1: в reserve_compressor — такой же или меньший компрессор того же бренда.")
@@ -72,21 +76,29 @@ def build_prompt(req: EquipmentRequest, calc: CalcResult, brand: str) -> str:
         lines.append("reserve_compressor = null.")
     lines += [
         f"Допоборудование (бренды: {aux}):",
-        f"- ресивер ≈ {calc.receiver_l.value} л, рабочее давление ≥ {calc.p_c.value + 2:g} бар;",
-        "- циклонный влагоотделитель — только если у компрессора нет встроенного; если встроенный есть, "
-        "compressor.builtin_separator = true и separator = null;",
+        (f"- ресиверы: {calc.receivers_count} шт по ≈ {calc.receiver_l.value} л" if calc.receivers_count > 1
+         else f"- ресивер ≈ {calc.receiver_l.value} л") + f", рабочее давление ≥ {calc.p_c.value + 2:g} бар;",
+        (f"- отдельный циклонный сепаратор ({calc.separators_count} шт по ТЗ заказчика) с номиналом ≥ FAD компрессора — "
+         "нужен даже если у компрессора есть встроенный; отметь compressor.builtin_separator, если встроенный есть;"
+         if calc.separators_count else
+         "- циклонный влагоотделитель — только если у компрессора нет встроенного; если встроенный есть, "
+         "compressor.builtin_separator = true и separator = null;"),
         "- предфильтр и коалесцентный фильтр с номиналом ≥ FAD выбранного компрессора;",
     ]
     if calc.dryer_min_m3min:
         k = round(float(calc.q_req.value) / float(calc.dryer_min_m3min.value), 2)
         kind = 'адсорбционный' if calc.air_class and '.2.' in str(calc.air_class.value) else 'рефрижераторный'
         lines.append(f"- осушитель ({kind}; проверь по паспорту, что он действительно {kind}): номинал ≥ FAD выбранного компрессора / {k} "
-                     f"(не меньше {calc.dryer_min_m3min.value} м³/мин); если в паспорте есть поправочные коэффициенты — запиши их произведение в k_total;")
+                     f"(не меньше {calc.dryer_min_m3min.value} м³/мин); если в паспорте есть поправочные коэффициенты для наших условий — "
+                     "запиши их произведение в k_total и в k_includes_temperature: true/false — учтена ли в нём поправка на температуру воздуха;")
     if carbon:
         lines.append("- угольный фильтр с номиналом ≥ FAD компрессора;")
     else:
         lines.append("- carbon_filter = null;")
-    lines.append("- масло-водяной сепаратор конденсата по FAD компрессора(ов);")
+    if oil_free:
+        lines.append("- масло-водяной сепаратор конденсата НЕ нужен (безмасляный компрессор): oil_water_separator = null;")
+    else:
+        lines.append("- масло-водяной сепаратор конденсата по FAD компрессора(ов);")
     lines.append("- контроллер группы компрессоров, если компрессоров два и больше, иначе controller = null.")
     lines += [
         "Цены сейчас не ищи: prices = [] (цены ищутся отдельным запросом).",

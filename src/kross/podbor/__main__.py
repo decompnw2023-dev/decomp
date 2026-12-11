@@ -45,12 +45,13 @@ p.add_argument("--brands-aux", default="", help="бренды допоборуд
 p.add_argument("--flow", type=float)
 p.add_argument("--unit", default="м³/мин", choices=["м³/мин", "м³/ч", "л/мин", "л/с"])
 p.add_argument("--pressure", type=float)
-p.add_argument("--profile", choices=["Постоянный", "Пиковый", "Не знаю"])
+p.add_argument("--profile", choices=["Постоянный", "Пиковый", "Не знаю", "Задана заказчиком (без запаса)"])
 p.add_argument("--application")
 p.add_argument("--duty", choices=["1 смена", "2 смены", "24/7"])
 p.add_argument("--temp", type=float)
 p.add_argument("--reserve", action="store_true")
 p.add_argument("--air-class")
+p.add_argument("--wishes", default="", help="текст «Пожеланий» / выдержка из ТЗ (разбирается нейросетью)")
 p.add_argument("--search", action="store_true", help="искать модели и цены в интернете (платно)")
 p.add_argument("--prices", action="store_true", help="ещё и искать ориентир цен (дороже примерно вдвое)")
 p.add_argument("--save", help="сохранить результат поиска в JSON")
@@ -62,7 +63,7 @@ a = p.parse_args()
 split = lambda s: [b.strip() for b in s.split(",") if b.strip()]  # noqa: E731
 req = EquipmentRequest(brands=split(a.brands), brands_aux=split(a.brands_aux), flow=a.flow, flow_unit=a.unit,
                        pressure_bar=a.pressure, flow_profile=a.profile, application=a.application, duty=a.duty,
-                       room_temp_c=a.temp, need_reserve=a.reserve, air_class=a.air_class)
+                       room_temp_c=a.temp, need_reserve=a.reserve, air_class=a.air_class, wishes=a.wishes)
 
 import time
 t0 = time.time()
@@ -104,7 +105,11 @@ if a.from_json:
     cached = [SearchResult(**x) for x in (raw["searches"] if isinstance(raw, dict) else raw)]
 else:
     load_env()
-res = run_podbor(req, None if cached is not None else WebSearcher(progress=prog), cached=cached, prices=True if a.prices else None)
+llm = None
+if a.wishes and cached is None:
+    from kross.llm.client import LLMClient
+    llm = LLMClient()
+res = run_podbor(req, None if cached is not None else WebSearcher(progress=prog), cached=cached, prices=True if a.prices else None, llm=llm)
 print(res.text)
 print("\n--- служебное ---")
 for s in res.searches:

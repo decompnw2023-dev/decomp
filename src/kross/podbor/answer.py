@@ -42,6 +42,19 @@ def _num(x) -> float | None:
         return None
 
 
+def dryer_k(dryer: dict, temp: float | None) -> tuple[float | None, str]:
+    """Итоговый коэффициент осушителя: паспортный (давление и пр.) × поправка на температуру, если паспортный её не учёл."""
+    tk = dryer_k_total(temp if temp is not None else DEFAULT_ROOM_TEMP_C)
+    kt = _num(dryer.get("k_total"))
+    if kt and dryer.get("k_includes_temperature"):
+        return kt, f"K={_n(kt)} по паспорту"
+    if kt and tk:
+        return kt * tk, f"K={_n(kt)} по паспорту × {_n(tk)} на температуру"
+    if kt:
+        return kt, f"K={_n(kt)} по паспорту, без поправки на температуру — уточнить"
+    return tk, "K ≈ оценка по температуре, уточнить по паспорту"
+
+
 def _label(item: dict | None) -> str:
     """✅ только если есть и модель, и ссылка на источник."""
     return "✅" if item and item.get("model") and _url_ok(item.get("url")) else "≈"
@@ -82,7 +95,11 @@ def check_brand(req: EquipmentRequest, calc: CalcResult, sr: SearchResult) -> Br
     else:
         if at_bar is not None and at_bar + 1e-9 < p_c:
             bc.warnings.append(f"{sr.brand}: FAD {comp.get('model')} указан при {_n(at_bar)} бар, а нужно {_n(p_c)} бар — при {_n(p_c)} бар он будет меньше")
-        if fad + 1e-9 < q_req:
+        if calc.fad_range:
+            lo, hi = calc.fad_range
+            if not (lo - 1e-9 <= fad <= hi + 1e-9):
+                bc.warnings.append(f"{sr.brand}: FAD {comp.get('model')} {_n(fad)} м³/мин вне диапазона заказчика {_n(lo)}–{_n(hi)} м³/мин — модель не подходит под ТЗ")
+        elif fad + 1e-9 < q_req:
             bc.warnings.append(f"{sr.brand}: FAD {comp.get('model')} {_n(fad)} м³/мин меньше требуемого {_n(q_req)} м³/мин — модель не подходит")
         elif fad > q_req * 1.4:
             bc.warnings.append(f"{sr.brand}: запас по FAD {round((fad / q_req - 1) * 100)} % больше 40 % — проверить модель меньше")
@@ -104,7 +121,7 @@ def check_brand(req: EquipmentRequest, calc: CalcResult, sr: SearchResult) -> Br
     temp = req.room_temp_c if req.room_temp_c is not None else DEFAULT_ROOM_TEMP_C
     dryer = d.get("dryer")
     if dryer:
-        k = _num(dryer.get("k_total")) or dryer_k_total(temp)
+        k, _ = dryer_k(dryer, temp)
         flow = _num(dryer.get("flow_m3min"))
         if k and flow is not None and flow * k + 1e-9 < base_fad:
             bc.warnings.append(f"{sr.brand}: осушитель {dryer.get('model')} с поправкой {_n(flow)} × {_n(k)} = {_n(flow * k)} м³/мин меньше FAD компрессора {_n(base_fad)}")
@@ -174,7 +191,7 @@ def _price(p: dict, cn: bool) -> str:
     return f"{val}{', ' + extra if extra else ''}, {p['url']}"
 
 
-def request_list(d: dict, room_temp_c: float | None = None) -> list[str]:
+def request_list(d: dict, room_temp_c: float | None = None, calc: CalcResult | None = None) -> list[str]:
     """Позиции станции для запроса цены у производителя: модель и количество (без данных клиента).
     Осушитель, который с поправкой меньше FAD компрессора, не предлагается — вместо него требование к номиналу."""
     out = []
@@ -182,7 +199,7 @@ def request_list(d: dict, room_temp_c: float | None = None) -> list[str]:
     comp_fad = _num((d.get("compressor") or {}).get("fad_m3min"))
     dr = d.get("dryer") or {}
     if comp_fad and _num(dr.get("flow_m3min")) is not None:
-        k = _num(dr.get("k_total")) or dryer_k_total(room_temp_c if room_temp_c is not None else DEFAULT_ROOM_TEMP_C)
+        k, _ = dryer_k(dr, room_temp_c)
         if k and _num(dr["flow_m3min"]) * k + 1e-9 < comp_fad:
             small_dryer_need = comp_fad / k
     comp = d.get("compressor") or {}
@@ -200,8 +217,20 @@ def request_list(d: dict, room_temp_c: float | None = None) -> list[str]:
             continue
         if it and it.get("model") and re.search(r"встро", str(it.get("model")) + " " + str(it.get("note") or ""), re.I):
             continue   # встроенное в компрессор отдельно не заказывается (например, контроллер Neuron)
+        qty = 1
+        if calc is not None:
+            if key == "receiver":
+                qty = calc.receivers_count
+            elif key == "separator" and calc.separators_count:
+                qty = calc.separators_count
+            elif key == "dryer":
+                qty = calc.dryers_count
+            elif key == "oil_water_separator" and calc.oil_free:
+                continue
         if it and it.get("model"):
-            out.append(f"- {name} {it['model']} — 1 шт")
+            out.append(f"- {name} {it['model']} — {qty} шт")
+        elif key == "separator" and calc is not None and calc.separators_count:
+            out.append(f"- Циклонный сепаратор — модель подобрать производителю, {qty} шт (по ТЗ)")
         elif key == "separator" and comp.get("builtin_separator"):
             continue
         elif it is not None or key in ("receiver", "dryer", "prefilter", "coalescing_filter"):
@@ -220,7 +249,9 @@ def upsell(req: EquipmentRequest, calc: CalcResult, checks: list[BrandCheck]) ->
     if req.duty == "24/7" and kw >= 37:
         out.append("Рекуперация тепла — большую часть тепла компрессора можно направить в отопление или горячую воду (долю уточнить по паспорту модели)")
     out.append("Система мониторинга — давление, температура и аварии видны удалённо, меньше простоев")
-    out.append("Комплект ТО на первый год — фильтры, масло и сепаратор под рукой, плановое обслуживание без ожидания поставки")
+    out.append("Комплект ТО на первый год — фильтры и расходники под рукой, плановое обслуживание без ожидания поставки"
+               if calc.oil_free else
+               "Комплект ТО на первый год — фильтры, масло и сепаратор под рукой, плановое обслуживание без ожидания поставки")
     if str(calc.redundancy.value).startswith("N, вариант"):
         out.append("Резервный компрессор — при работе в 2 смены страхует от остановки производства при поломке")
     return out[:5]
@@ -272,18 +303,26 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
                 continue
             if key == "controller" and not d.get(key):
                 continue
+            if key == "oil_water_separator" and calc.oil_free:
+                v.append("Маслоотделитель конденсата: не нужен — компрессор безмасляный")
+                continue
+            if key == "separator" and calc.separators_count and not d.get(key):
+                v.append(f"Циклонный сепаратор: {calc.separators_count} шт по ТЗ — модель не найдена, в «Запрос цен»")
+                continue
             if key == "separator" and not d.get(key) and (d.get("compressor") or {}).get("builtin_separator"):
                 v.append("Влагоотделитель: встроен в компрессор, отдельный не нужен")
                 continue
             extra = ""
             if key == "dryer" and d.get(key):
-                k = _num(d[key].get("k_total"))
                 flow = _num(d[key].get("flow_m3min"))
-                kk = k or dryer_k_total(req.room_temp_c if req.room_temp_c is not None else DEFAULT_ROOM_TEMP_C)
+                kk, klabel = dryer_k(d[key], req.room_temp_c)
                 if flow is not None and kk:
                     need = _num(d["compressor"].get("fad_m3min"))
-                    extra = f" с поправками → {_n(flow * kk)} м³/мин" + (f" (нужно ≥ {_n(need)})" if need else "") \
-                        + (f", K={_n(k)} по паспорту" if k else " (K ≈ оценка, уточнить по паспорту)")
+                    extra = f" с поправками → {_n(flow * kk)} м³/мин" + (f" (нужно ≥ {_n(need)})" if need else "") + f", {klabel}"
+            if key == "receiver" and calc.receivers_count > 1:
+                extra += f" × {calc.receivers_count} шт"
+            elif key == "separator" and calc.separators_count > 1 and d.get(key):
+                extra += f" × {calc.separators_count} шт"
             v.append(_item_line(name, d.get(key), param, unit, extra))
         conds = 1 + (1 if d.get("reserve_compressor") else 0) + 1 + 1 + sum(1 for k in ("prefilter", "coalescing_filter", "carbon_filter") if d.get(k))
         v.append(f"Конденсатоотводчики: {conds} шт ≈ (компрессоры, если нет встроенных, ресивер, осушитель, фильтры)")
@@ -292,7 +331,7 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         if not (d.get("prices") or []):
             pr = [f"\nЦЕНЫ {c.brand}: поиск цен в интернете выключен или ничего не нашёл — цены по запросу производителю"]
             pr.append(f"\nЗАПРОС ЦЕН {c.brand} (скопировать в запрос производителю)")
-            pr += request_list(d, req.room_temp_c)
+            pr += request_list(d, req.room_temp_c, calc)
             prices.append("\n".join(pr))
             continue
         pr = [f"\nЦЕНЫ {c.brand} — ориентир рынка из интернета, дата обращения {today:%d.%m.%Y}; точная цена — по запросу производителю"]
@@ -307,7 +346,7 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         pr.append(f"Итого подтверждённое РФ: {total}. Без цены: {len(c.no_price)} поз."
                   f"{' (' + ', '.join(c.no_price) + ')' if c.no_price else ''}. Монтаж, обвязка, вентиляция не учтены.")
         pr.append(f"\nЗАПРОС ЦЕН {c.brand} (скопировать в запрос производителю)")
-        pr += request_list(d, req.room_temp_c)
+        pr += request_list(d, req.room_temp_c, calc)
         prices.append("\n".join(pr))
 
     up = upsell(req, calc, checks)
@@ -319,6 +358,8 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
         warn += [f"{c.brand}: {n if len(n) <= 250 else n[:247] + '…'}" for n in notes[:MAX_NOTES]]
         if len(notes) > MAX_NOTES:
             warn.append(f"{c.brand}: ещё {len(notes) - MAX_NOTES} примеч. поиска — в сохранённом JSON")
+    if calc.out_of_scope:
+        warn.append("по ТЗ нужно ещё — агент это НЕ подбирает, учесть отдельно: " + "; ".join(calc.out_of_scope))
     warn.append("монтаж, трубопроводы, электрику и вентиляцию нужно учесть отдельно — агент их не оценивает")
     warn.append("цифры моделей и цены взяты из интернета на дату подбора — перед КП проверить по ссылкам")
     tail += ["\nВНИМАНИЕ"] + [f"- {w}" for w in warn]

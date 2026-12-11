@@ -21,7 +21,13 @@ class PodborResult:
 
 
 def run_podbor(req: EquipmentRequest, searcher: WebSearcher | None, version: int = 1,
-               cached: list[SearchResult] | None = None, prices: bool | None = None) -> PodborResult:
+               cached: list[SearchResult] | None = None, prices: bool | None = None, llm=None) -> PodborResult:
+    if req.wishes and llm is not None and not req.constraints:
+        from .wishes import parse_wishes
+        cons, warns = parse_wishes(req.wishes, llm)
+        if warns:
+            cons["parse_warnings"] = warns
+        req.constraints = cons
     calc = calculate(req)
     searches: list[SearchResult] = []
     if calc.ok:
