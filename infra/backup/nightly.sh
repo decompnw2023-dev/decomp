@@ -6,6 +6,8 @@
 # закрытый ключ есть только у владельца (Bitwarden), на сервере его нет — украденную копию не прочитать.
 # Копии: 14 дней на сервере + Яндекс Object Storage (бакет с блокировкой объектов от удаления).
 # Переменные — в /opt/kross/infra/.env: BACKUP_AGE_RECIPIENT, BACKUP_S3_BUCKET, BACKUP_S3_KEY_ID, BACKUP_S3_SECRET.
+# Уведомления в Telegram (необязательно): BACKUP_TG_TOKEN (бот), BACKUP_TG_CHAT (чат владельца) —
+# при любой ошибке сразу, а по воскресеньям — короткое «в порядке», чтобы было видно, что уведомления живы.
 set -euo pipefail
 
 ROOT=/opt/kross
@@ -18,9 +20,21 @@ LOG=$ROOT/backups/nightly.log
 trap 'rm -rf "$WORK"' EXIT
 
 log() { echo "$(TZ=Europe/Moscow date '+%F %T') $*" | tee -a "$LOG"; }
-fail() { log "ОШИБКА: $*"; touch "$OUT/FAILED_$STAMP"; exit 1; }
+notify() {   # токен не пишется ни в журнал, ни на экран
+  [ -n "${BACKUP_TG_TOKEN:-}" ] && [ -n "${BACKUP_TG_CHAT:-}" ] || return 0
+  curl -s -m 20 -o /dev/null "https://api.telegram.org/bot${BACKUP_TG_TOKEN}/sendMessage" \
+    --data-urlencode "chat_id=${BACKUP_TG_CHAT}" --data-urlencode "text=$1" || log "не удалось отправить уведомление в Telegram"
+}
+fail() {
+  trap - ERR
+  log "ОШИБКА: $*"; touch "$OUT/FAILED_$STAMP" 2>/dev/null || true
+  notify "⚠️ Кросс: ночной бэкап НЕ прошёл ($STAMP): $*. Журнал: /opt/kross/backups/nightly.log"
+  exit 1
+}
+trap 'fail "непредвиденная ошибка в строке $LINENO"' ERR
 
 set -a; . "$INFRA/.env"; set +a
+[ "${1:-}" = "--test-notify" ] && { notify "✅ Кросс: проверка уведомлений о бэкапах — работает"; echo "тестовое уведомление отправлено"; exit 0; }
 : "${BACKUP_AGE_RECIPIENT:?нет BACKUP_AGE_RECIPIENT в .env}"
 mkdir -p "$OUT"; chmod 700 "$ROOT/backups" "$OUT"
 cd "$INFRA"
@@ -59,3 +73,6 @@ fi
 find "$OUT" -name 'kross_*.tar.age*' -mtime +$KEEP_DAYS -delete
 find "$OUT" -name 'FAILED_*' -mtime +$KEEP_DAYS -delete
 log "готово"
+if [ "$(TZ=Europe/Moscow date +%u)" = "7" ]; then
+  notify "✅ Кросс: бэкапы в порядке. Последний: $(basename "$ARCH"), $(du -h "$ARCH" | cut -f1), копий на сервере: $(ls "$OUT"/kross_*.tar.age | wc -l)"
+fi
