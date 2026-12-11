@@ -153,7 +153,7 @@ def test_60hz_catalog_warns():
 def test_item_without_model_not_confirmed():
     d = data()
     d["controller"] = {"model": None, "url": U + "k"}
-    assert "Контроллер группы: модель не указана ≈" in run(req(), d).text
+    assert "Контроллер группы: модель не найдена — в «Запрос цен»" in run(req(), d).text
 
 
 def test_zero_total_not_shown_as_confirmed():

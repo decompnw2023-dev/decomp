@@ -156,6 +156,9 @@ def _item_line(name: str, it: dict | None, param: str | None, unit: str, extra: 
     if not it:
         return f"{name}: — нет данных"
     val = _num(it.get(param)) if param else None
+    if not it.get("model"):
+        val = _num(it.get(param)) if param else None
+        return f"{name}: модель не найдена" + (f" (нужно ≈ {_n(val)} {unit}{extra})" if val is not None else (f" ({extra.strip()})" if extra.strip() else "")) + " — в «Запрос цен»"
     parts = [str(it.get("model") or "модель не указана")]
     if val is not None:
         parts.append(f"{_n(val)} {unit}")
@@ -236,7 +239,8 @@ def request_list(d: dict, room_temp_c: float | None = None, calc: CalcResult | N
         elif it is not None or key in ("receiver", "dryer", "prefilter", "coalescing_filter"):
             if key in ("carbon_filter", "controller") and not it:
                 continue
-            out.append(f"- {name} — модель подобрать производителю" + (f" (≥ {_n(_num(it.get(param)))} {unit})" if it and param and _num(it.get(param)) else ""))
+            out.append(f"- {name} — модель подобрать производителю" + (f" (≥ {_n(_num(it.get(param)))} {unit})" if it and param and _num(it.get(param)) else "")
+                       + (f", {qty} шт" if qty > 1 else ""))
     return out
 
 
@@ -279,7 +283,9 @@ def render(req: EquipmentRequest, calc: CalcResult, searches: list[SearchResult]
             f"{_n(req.pressure_bar)} бар у потребителя, {req.duty or 'режим не указан'}",
             f"Версия {version}", "",
             "РАСЧЁТ",
-            f"Требуемый FAD: {_n(float(calc.q_req.value))} м³/мин ≈ (запас {calc.reserve_pct} %)",
+            (f"Производительность компрессора: {_n(calc.fad_range[0])}–{_n(calc.fad_range[1])} м³/мин ✅ ({calc.q_req.basis})"
+             if calc.fad_range else
+             f"Требуемый FAD: {_n(float(calc.q_req.value))} м³/мин ≈ (запас {calc.reserve_pct} %)"),
             f"Давление компрессора: {_n(p_c)} бар ≈ ({calc.p_c.basis})",
             f"Регулирование: {calc.regulation.value} — {calc.regulation.basis}",
             f"Резерв: {calc.redundancy.value} — {calc.redundancy.basis}",

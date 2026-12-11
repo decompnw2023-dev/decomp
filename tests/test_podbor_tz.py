@@ -83,3 +83,14 @@ def test_pipeline_parses_wishes_once():
     run_podbor(r, None, llm=llm)
     assert r.constraints.get("receivers") and len(llm.seen) == 1
     assert normalize({"oil_free": "да"}) == {}
+
+
+def test_texts_for_range_and_missing_models():
+    d = data(fad=7.3, at_bar=10, prices=[])
+    d["receiver"] = {"model": None, "volume_l": 1000, "max_bar": 13, "url": U + "r"}
+    d["controller"] = {"model": None, "url": ""}
+    t = run(tz_req(), d).text
+    assert "Производительность компрессора: 5,2–7,5 м³/мин ✅ (задано заказчиком" in t and "запас 0 %" not in t
+    assert "Ресивер: модель не найдена (нужно ≈ 1000 л × 2 шт) — в «Запрос цен»" in t
+    assert "- Ресивер — модель подобрать производителю (≥ 1000 л), 2 шт" in t
+    assert "Контроллер группы: модель не найдена — в «Запрос цен»" in t
