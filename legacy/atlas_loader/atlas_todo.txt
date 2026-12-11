@@ -1,0 +1,147 @@
+# atlas_parts — отложенные задачи (записано 2026-10-02)
+
+## 1. Кит-листы, загруженные 2026-10-02, без связей с моделями (19 файлов)
+# detect_meta дал модель-диапазон (или имя файла), atlas_postprocess_v2.py такие модели пропускает -> строк в atlas_parts_models нет.
+# файл<TAB>model<TAB>строк
+GA30+-45/9820959700-01.pdf	GA30+-45	8
+GA30+-45/modulating control option 9820484000-01-04.pdf	GA30+-45	21
+GA37+-75/9820602500-01.pdf	GA55+-90	7
+GA37+-75/9820620000-01 prefilter.pdf	GA37-75	9
+GA37+-75/Service kits content/2901 1618 00_thermostat kit content (9820957500-01).pdf	GA30-75	3
+GA55-90/energy-recovery_9820956800-01-02.pdf	GA55-90	14
+GA55-90/Freeze Protection/9820364801_MKV.pdf	GA55-90	10
+GA55-90/Freeze Protection/9820364801.pdf	GA55-90	9
+GA55-90/GA55-90 new motor bearing kit & shaft seal kit 9820955700-01.pdf	GA55-90 new motor bearing kit & shaft seal kit 9820955700-01.pdf	4
+GA55-90/gearbox_9820959800-01.pdf	GA55-90	24
+GA55-90/Modulating Control/1622515581-01 (unloader assy C146 new).pdf	GA55-90	29
+GA55-90/Motor overhaul tools/2903006980-01-00.pdf	GA55-90	4
+GA55-90/Motor overhaul tools/2903007080-01-00.pdf	GA55-90	5
+GA55-90/Motor overhaul tools/2903007180-01-00.pdf	GA55-90	3
+GA55-90/Motor overhaul tools/2903007380-01-01.pdf	GA55-90	2
+GA55-90/Motor overhaul tools/2903007680-01-01.pdf	GA55-90	3
+GA55-90/Motor overhaul tools/2903007780-01-00.pdf	GA55-90	1
+GA55-90/prefilter kit option 9820602300-01-00[1].pdf	GA55+-90	9
+GA55-90/service kit 9820602500-01.pdf	GA55+-90	7
+
+## 2. Наборы инструментов помечены is_kit
+# Правило KIT_RULE в atlas_postprocess_v2.py: part_number LIKE '29%' -> is_kit. Позиции наборов инструментов 2903 xxxx xx ("Tool", "Stud") — не киты.
+# Сейчас 24 строки is_kit с part_number 2903% без слова kit в названии: 15 из 6 листов GA55-90/Motor overhaul tools/2903*.pdf, 9 — в каталогах.
+# Проверка: select * from atlas_parts_catalog where is_kit and part_number like '2903%' and part_name !~* 'kit';
+
+## 3. Файлы на OCR
+# Каталог запчастей WUXI: текстовый слой есть, но OCR плохой (китайский, цифры искажены)
+GA30-55/WUXI/GA30-37-45-55C_parts_1092000070 (2002-06).pdf	текстовый слой нечитаем (китайский OCR, цифры искажены)
+# Сканы и нечитаемый текст из шести папок (из /root/atlas_parts_unparsed.txt, раздел «Не удалось разобрать»): 74 без текстового слоя + 10 с нечитаемым текстом
+GA55-90 (2012)/Electrical diagram/Service diagram GA55-90 - 9820650001-01 ed03 (2012).pdf	нет текстового слоя (скан), нужен OCR
+GA55-90 (2012)/Electrical diagram/Service diagram GA55-90 - 9820650001-01 ed06 (2012).pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/flow diagram 9820952500.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/fan assy 1613948900-01[1].pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/fan assy 1613953500-01[1].pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/modulating control description 2931125100.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/1619756000 thermostat.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/screw element drawing OIS K-36(1616 7281 80)[1].pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/9820334800-01 coupling mounting instruction.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/GA355-375/GA345-355-375_2926 5910 90_flow diagram.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/GA355-375/regulating valve kit 2901 0066 00.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/GA355-375/cross reference list_composed kits.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/GA355-375/service intervals GA55-75 (1995).pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Manuals/GA55-75-90C_man_2920 1464 02 (2003-03) from AII478000.pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA55-90/Freeze Protection/9820355800-01-01.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Modulating Control/9820325501-01-01.hpgl.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Modulating Control/33571300.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Modulating Control/1622098380-01 (unloader assy C146 oil).pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Modulating Control/9820325402-01-00.hpgl.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Modulating Control/33571400.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Elecrical Diagram/GA55-90_MkIII_2933 5558 00.pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Elecrical Diagram/GA55-90_MkV_el-diag_9820 3138 12 (2008-01).pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Elecrical Diagram/GA55-90_MkIV_el_diag_9820 3138 02 (2004-11).pdf	нет текстового слоя (скан), нужен OCR
+GA55-90/Parts/GA55-75_parts_2930 1268 02 (2000-09) from AII465000.pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA30+-45/Siemens motor fans.pdf	нет текстового слоя (скан), нужен OCR
+GA30+-45/9825081900 - K26.pdf	нет текстового слоя (скан), нужен OCR
+GA30+-45/Electrical diagram/9820354502-02[1] GA30-45 Elektronikon II.pdf	нет текстового слоя (скан), нужен OCR
+GA30+-45/Electrical diagram/9820354515 GA30-45 Mk5.pdf	нет текстового слоя (скан), нужен OCR
+GA30+-45/Electrical diagram/GA30+-45_Mk5_9820 3545 12 (2008-08).pdf	нет текстового слоя (скан), нужен OCR
+GA30+-45/Electrical diagram/9820354502-01[1] GA30-45 Elektronikon II.pdf	нет текстового слоя (скан), нужен OCR
+GA30+-45/Electrical diagram/9820355800-01 (2012 freeze protection).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/GA345_parts_2930 5826 01.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/2901 0511 00 Element overhaul kit (9820482700-01[1]).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/1613683680-01[1] unloader old.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/1613814480-01[1] unloader new.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/1613836502-01 aftercooler.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/1613836503-01 oil cooler.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Electrical Diagram/el-diag_GA30-55C_elektronikon I (33597100).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Electrical Diagram/MkIII.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Electrical Diagram/9820203024-01 (MkIII).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Electrical Diagram/98202521510101 (1998_standard pack).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Electrical Diagram/el-diag_GA30-55c_elektronikon II (33597000).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Manuals/GA230-237_man_2920 5912 00 (1987-08) from ARP711723.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Manuals/GA30-37_man_2920 1107 01 (1991-09) from ARP726983.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Manuals/GA230-237_man_2920 5814 02 (1986-07).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Manuals/GA30-37_man_2920 5945 01 (1989-06).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Manuals/GA30-37-45-55c_man_2920 1460 01 (2002-06) from AII380000.pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA30-55/WUXI/GA30-37-45-55C_parts_1092000070 (2002-06) (requested for WUX300197).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA30-37-45-55C_parts_2930 1332 00 (2002-03) from AII380000.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA30-37-45_parts_2930 1162 01 (1993-06).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA230-237_parts_2930 5897 01 (1989-04) from ARP711260.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA55c_parts_2930 1293 00 (1999-10).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA345_parts_2930 5826 01 (1986-01).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA230-237_parts_2930 5897 01 (1987-04) from ARP711260.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA30-37_parts_2930 5951 01 (1989-04).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA30-37-45-55C_parts_2930 1332 01 (2003-02) from AII380000.pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA30-55/Parts/GA30-37-45_parts_2930 1273 01 (1998-10) from AII360000.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA230-237_parts_2930 5769 02 (1985-09).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA45_parts_2930 1116 00 (1991-09).pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA30-37-45_parts_2930 1162 00 (1993-03) from AII300000.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA30-37_parts_2930 1110 00 (1991-03) from ARP726983.pdf	нет текстового слоя (скан), нужен OCR
+GA30-55/Parts/GA30-37-45_parts_2927 8012 00_rus (1993-11).pdf	нет текстового слоя (скан), нужен OCR
+GA37-55VSD including VSD+/ID120_el-diag.pdf	нет текстового слоя (скан), нужен OCR
+GA37-55VSD including VSD+/Electrical Diagrams/9820354923 (MkV).pdf	нет текстового слоя (скан), нужен OCR
+GA37-55VSD including VSD+/Electrical Diagrams/9820354903-01-04 GA37-55VSD El-n II (2005).pdf	нет текстового слоя (скан), нужен OCR
+GA37-55VSD including VSD+/Manuals/GA30-37-50VSD_man_2920 1455 00 (2002-03) from AII355000.pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA37-55VSD including VSD+/Manuals/GA37-45-55VSD_man_2920 1654 02 (2007-08).pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA37-55VSD including VSD+/WUXI/1092 0000 32_02 (requested for WUX300208).pdf	нет текстового слоя (скан), нужен OCR
+GA37-55VSD including VSD+/WUXI/1092 0000 32_01 (requested for WUX300208).pdf	нет текстового слоя (скан), нужен OCR
+GA37-55VSD including VSD+/Parts/GA37-50VSD_parts_2930 1333 00 (2003-02) from AII355000.pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA37-55VSD including VSD+/Parts/GA30VSD_parts_2930 1334 00 (2002-04) from AII355000.pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA37+-75/modulating control 9820280708.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Service kits content/2901 0570 00 kit content 9820480900-01-00.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Service kits content/2904 0061 00 Shaft seal kit 2904006100.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Manuals/GA30+37+45+55-75_man_2920 1653 00 (2005-10).pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA37+-75/Manuals/GA37+45+55-75_man_2920 1653 01 (2006-08).pdf	текстовый слой нечитаем (битая кодировка или плохой OCR), нужен OCR
+GA37+-75/Drawings/1613953500-01[1] fan assy drawing.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Drawings/1622706400 _thermostatic valves_.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Drawings/1613948900-01[1] fan assy drawing.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Drawings/1613706400-01 thermostat.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Electrical_Diagram/MkIV_II (GA30-75) 9820354901_01_02.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Electrical_Diagram/9820354911-01.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Electrical_Diagram/MkV Graph (GA37-75)_9820354911.pdf	нет текстового слоя (скан), нужен OCR
+GA37+-75/Electrical_Diagram/MkIV_II (GA30-75) 9820354901_02_02.pdf	нет текстового слоя (скан), нужен OCR
+
+## 4. Таблица «серийник → поколение/документ» (листы Overlap в Excel service kits)
+# Листы "Overlap model 2008 vs 2014" (2946 1093 18 ed22/ed25: 1 037 строк; 2946 1886 00 ed02/ed07: 613) и
+# "Overlap model 2014 vs 2018" (2946 1886 00 ed07, 2946 2204 00 ed06+: 901) — не запчасти, а список машин
+# в переходных диапазонах серийников: Frame | модель | serial number | production date | ссылка на документ китов.
+# Идея: отдельная таблица atlas_serial_generation(serial text, model text, frame_pn text, production_date date,
+#   kits_document text, source_file int) — агент по серийнику APF... из переходного диапазона определяет,
+#   по какому документу (2946 1093 / 1886 / 2204) подбирать киты. В atlas_parts_catalog эти листы не грузятся.
+
+## 5. Агент: отбор по серийному номеру с учётом serial_to (добавлено 2026-10-02)
+# В atlas_parts_catalog есть колонка serial_to (nullable). Сейчас она заполнена только у строк из Excel service kits
+# (remarks начинаются с 'Excel service kits …' или 'superseded: …'); у строк из PDF serial_to пустой.
+# При отборе по серийному номеру агент должен использовать оба конца диапазона:
+#   (serial_from IS NULL OR serial_from <= :sn) AND (serial_to IS NULL OR :sn <= serial_to)
+#   сравнивать в одном формате 'APF 190 647' / 'API 231 000' и только при одинаковом префиксе (APF/API);
+#   границы в документах бывают строгие и нестрогие — точная формулировка в remarks ("sn: …").
+# Для серийников из переходных диапазонов (overlap 2008/2014/2018) см. п. 4 — в remarks указано "see overlap list".
+# Замечено в контрольных запросах:
+#  - одни и те же киты встречаются несколько раз: как отдельная строка и как компонент B/C level / 8000/16000 hrs kit;
+#    агенту группировать по part_number (+ serial_from/serial_to) и показывать «входит в: …» из remarks;
+#  - в исходниках опечатки в названиях ("Seperator kit" в 2946 2110) — поиск по part_name ~* 'separator' их не находит,
+#    стоит искать и по 'sep[ae]rator'.
+
+## 6. Motor overhaul kits GA30-90 (добавлено 2026-10-05)
+# GA37+-75/motor overhaul kits TSN API0431.xls (Sheet1, 8 строк): модель | серийник от/до | old kit | new kit | incl. fan | new new kit without fan.
+# Формат свой (одна таблица), загрузчиком Excel service kits не грузится. 9 номеров отсутствуют в 2946 1194 00 и это НОВЫЕ киты, не superseded:
+#   2901 1951 01, 2901 1969 01, 2901 1910 11, 2901 1910 12, 2901 1910 21, 2901 1910 22, 1089 0679 03, 1089 0679 09, 1089 0679 10.
+# Идея: отдельная маленькая запись в загрузчике (kind 'table'): строка = модель(и) + serial_from/serial_to из колонки Serialnumber,
+#   колонки старый/новый кит -> remarks "replaces 2901 1951 00" и т.п.; модели раскрыть ("GA 37+ - 75" -> GA 37+, 45+, 55, 75 — проверить по 2946 1194).

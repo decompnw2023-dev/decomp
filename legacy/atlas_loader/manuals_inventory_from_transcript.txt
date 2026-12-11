@@ -1,0 +1,500 @@
+# ===== 2026-09-25T13:22:20  Write  /tmp/claude-0/-root/1b19f4f7-087c-484e-ac36-ff4f2ec0734f/scratchpad/inventory.py
+import os
+import psycopg2
+from psycopg2.extras import execute_values
+
+ROOT = "/opt/atlas-manuals"
+IM = os.path.join(ROOT, "Industrial Manuals")
+
+env = {}
+with open("/opt/postgres/.env") as f:
+    for line in f:
+        if "=" in line and not line.startswith("#"):
+            k, v = line.strip().split("=", 1)
+            env[k] = v
+
+conn = psycopg2.connect(host="127.0.0.1", port=5432, dbname="atlas_catalog",
+                        user="decomp", password=env["POSTGRES_PASSWORD"])
+cur = conn.cursor()
+cur.execute("""
+CREATE TABLE IF NOT EXISTS manuals_inventory (
+    id serial primary key,
+    full_path text,
+    filename text,
+    extension text,
+    top_folder text,
+    parent_folder text,
+    size_bytes bigint,
+    brand_guess text,
+    indexed_at timestamp default now()
+)""")
+cur.execute("TRUNCATE manuals_inventory RESTART IDENTITY")
+
+
+def brand(path):
+    if "INGERSOLL RAND" in path:
+        return "Ingersoll Rand"
+    if "MULTIBRAND" in path:
+        return "Multibrand"
+    if "Российские компрессора" in path:
+        return "Прочие/РФ"
+    return "Atlas Copco"
+
+
+rows = []
+for dirpath, _, files in os.walk(ROOT):
+    for name in files:
+        full = os.path.join(dirpath, name)
+        ext = os.path.splitext(name)[1].lstrip(".").lower()
+        top = None
+        if full.startswith(IM + os.sep):
+            parts = os.path.relpath(full, IM).split(os.sep)
+            if len(parts) > 1:
+                top = parts[0]
+        rows.append((full, name, ext, top, os.path.basename(dirpath),
+                     os.lstat(full).st_size, brand(full)))
+
+execute_values(cur, """INSERT INTO manuals_inventory
+    (full_path, filename, extension, top_folder, parent_folder, size_bytes, brand_guess)
+    VALUES %s""", rows, page_size=500)
+conn.commit()
+
+
+def show(title, sql):
+    print(f"\n== {title} ==")
+    cur.execute(sql)
+    for r in cur.fetchall():
+        print(f"  {str(r[0]) if r[0] is not None else '(NULL)':<45} {r[1]}")
+
+
+cur.execute("SELECT count(*), sum(size_bytes) FROM manuals_inventory")
+n, total = cur.fetchone()
+print(f"Всего файлов: {n}  (объём {total / 1024**3:.2f} GiB)")
+show("По extension", "SELECT coalesce(nullif(extension,''),'(без расширения)'), count(*) FROM manuals_inventory GROUP BY 1 ORDER BY 2 DESC")
+show("По brand_guess", "SELECT brand_guess, count(*) FROM manuals_inventory GROUP BY 1 ORDER BY 2 DESC")
+show("Топ-20 top_folder", "SELECT top_folder, count(*) FROM manuals_inventory GROUP BY 1 ORDER BY 2 DESC LIMIT 20")
+conn.close()
+
+
+# ===== 2026-09-25T13:26:36  Bash  
+S=/tmp/claude-0/-root/1b19f4f7-087c-484e-ac36-ff4f2ec0734f/scratchpad; $S/venv/bin/python -c "import pdfplumber;print(pdfplumber.__version__)"; cd /opt/postgres && docker compose exec -T postgres psql -U decomp -d atlas_catalog -Atc "select full_path, size_bytes from manuals_inventory where extension='pdf' and top_folder in ('GA30-55','GA30+-45','GA37+-75','GA37-55VSD including VSD+','GA55-90','GA55-90 (2012)') order by random() limit 25"
+
+# ===== 2026-09-25T13:27:30  Bash  
+S=/tmp/claude-0/-root/1b19f4f7-087c-484e-ac36-ff4f2ec0734f/scratchpad; which tesseract ocrmypdf; cat > $S/survey.py <<'EOF'
+import re, json, sys, pypdfium2 as pdfium, psycopg2
+env=dict(l.strip().split('=',1) for l in open('/opt/postgres/.env') if '=' in l)
+c=psycopg2.connect(host='127.0.0.1',dbname='atlas_catalog',user='decomp',password=env['POSTGRES_PASSWORD']).cursor()
+c.execute("""select id, full_path from manuals_inventory where extension='pdf' and top_folder in
+('GA30-55','GA30+-45','GA37+-75','GA37-55VSD including VSD+','GA55-90','GA55-90 (2012)') order by id""")
+out=[]
+for fid,p in c.fetchall():
+    r={'id':fid,'path':p}
+    try:
+        pdf=pdfium.PdfDocument(p); r['pages']=len(pdf); chars=0; hdrA=hdrB=0; pn=0
+        for pg in pdf:
+            t=pg.get_textpage().get_text_range(); chars+=len(t.strip())
+            if re.search(r'Ref\.?\s+Part\s*number\s+Qty',t): hdrA+=1
+            if re.search(r'Pos\s+Qty\s+Part\s*number',t,re.I): hdrB+=1
+            pn+=len(re.findall(r'\b\d{4} \d{4} \d{2}\b',t))
+        r.update(chars=chars,hdrA=hdrA,hdrB=hdrB,pn=pn)
+    except Exception as e: r['err']=repr(e)
+    out.append(r)
+json.dump(out,open(sys.argv[1],'w'),ensure_ascii=False)
+EOF
+$S/venv/bin/python $S/survey.py $S/survey.json && $S/venv/bin/python - <<EOF
+import json; d=json.load(open("$S/survey.json"))
+err=[x for x in d if 'err' in x]; scan=[x for x in d if 'err' not in x and x['chars']<50*x['pages']]
+A=[x for x in d if x.get('hdrA')]; B=[x for x in d if x.get('hdrB')]
+print('total',len(d),'err',len(err),'no/low text',len(scan),'fmtA',len(A),'fmtB',len(B))
+print('text, no header but part numbers:',len([x for x in d if 'err' not in x and x not in scan and not x['hdrA'] and not x['hdrB'] and x['pn']>0]))
+for x in err: print('ERR',x['path'],x['err'])
+EOF
+
+# ===== 2026-09-25T13:33:25  Write  /tmp/claude-0/-root/1b19f4f7-087c-484e-ac36-ff4f2ec0734f/scratchpad/extract_parts.py
+"""Extract Atlas Copco parts lists / service kits from PDFs into atlas_parts_catalog."""
+import os
+import re
+import sys
+import traceback
+
+import psycopg2
+import pypdfium2 as pdfium
+from psycopg2.extras import execute_values
+
+FOLDERS = ('GA30-55', 'GA30+-45', 'GA37+-75', 'GA37-55VSD including VSD+',
+           'GA55-90', 'GA55-90 (2012)')
+LOG_PATH = sys.argv[1] if len(sys.argv) > 1 else 'atlas_parts_unparsed.txt'
+ONLY = sys.argv[2:]  # optional substrings of paths, for test runs
+
+PN = r'\d{4} \d{4} \d{2}'
+QTY = r'\d+|AR'
+# Ref: "1020", "1 005" (split by the PDF layout) or a 5-digit ref
+REF = r'\d{4,5}|\d \d{3}'
+
+HDR_AC = re.compile(r'Ref\.?\s+Part\s*number\s+Qty\s+Name', re.I)
+HDR_B = re.compile(r'Pos\s+Qty\s+Part\s*number', re.I)
+KIT_PAGE = re.compile(r'^\s*(\d+\s*-?\s*)?Service\s*kits\b', re.I | re.M)
+
+ROW = re.compile(rf'^(?:(?P<ref>{REF}) )?(?:(?P<pn>{PN}) )?(?P<dot>• ?)?(?P<qty>{QTY}) (?P<name>\S.*)$')
+BULLET_NOQTY = re.compile(rf'^(?P<pn>{PN}) • ?(?P<name>\S.*)$')
+VARIANT = re.compile(rf'^(?P<pn>{PN})(?: (?P<rem>\S.*))?$')
+KIT_REF = re.compile(rf'Service kits:\s*(?P<pn>{PN})\s*-\s*(?P<name>.+)')
+ROW_B = re.compile(r'(?<!\d)(?P<ref>\d{4}) (?P<qty>\d+|AR) (?P<pn>\d{10}) (?:[RS] )?(?P<name>[A-Z][A-Z0-9 .,/()+\-]*[A-Z0-9)])')
+GENERIC_KIT = re.compile(rf'(?<![\d ])(?P<pn>29\d\d \d{{4}} \d\d)(?![\d])[\s\-–:]*(?P<name>[^\n]{{0,80}}?\bkits?\b[^\n]{{0,40}})', re.I)
+VALIDITY = re.compile(r'\s(?=\(\d\d/\d\d/\d{4}|MODEL:|\(\.\.\.)')
+SERIAL = re.compile(r'\b([A-Z]{3})\s?-?\s?(\d{3})\s?(\d{3})\b')
+
+
+def norm_ref(r):
+    return r.replace(' ', '') if r else None
+
+
+def norm_qty(q):
+    return int(q) if q and q.isdigit() and len(q) < 6 else None
+
+
+def fmt_pn10(s):
+    return f'{s[:4]} {s[4:8]} {s[8:]}'
+
+
+def page_texts(path):
+    pdf = pdfium.PdfDocument(path)
+    try:
+        for i in range(len(pdf)):
+            pg = pdf[i]
+            tp = pg.get_textpage()
+            t = tp.get_text_range()
+            tp.close()
+            pg.close()
+            yield i, t.replace('\r', '').replace('￾', '-')
+    finally:
+        pdf.close()
+
+
+def detect_meta(first_pages, fname, top_folder):
+    joined = '\n'.join(first_pages)
+    flat = re.sub(r'\s+', ' ', joined)
+    serial = None
+    m = re.search(r'(from following serial|from serial|following serial)', flat, re.I)
+    if m:
+        s = SERIAL.search(flat, m.end(), m.end() + 160)
+        if s:
+            serial = f'{s.group(1)} {s.group(2)} {s.group(3)}'
+    if not serial:
+        s = re.search(r'from\s*' + SERIAL.pattern, fname)
+        if s:
+            serial = f'{s.group(1)} {s.group(2)} {s.group(3)}'
+
+    model = None
+    lines = [l.strip() for l in joined.split('\n')]
+    for i, l in enumerate(lines):
+        if re.match(r'^(MAS )?GA ?\d', l) and len(l) < 160 and not re.search(PN, l):
+            block = [l]
+            for nxt in lines[i + 1:i + 5]:
+                if (block[-1].endswith(',') or block[-1].endswith(' GA') or nxt.startswith('(')
+                        or nxt.startswith(',') or re.match(r'^(MAS )?GA ?\d', nxt)
+                        or re.match(r'^-? ?\.\.\.\)', nxt)):
+                    block.append(nxt)
+                else:
+                    break
+            model = re.sub(r'\s*\([^)]*\)', '', ' '.join(block))
+            model = re.sub(r'\s+', ' ', model).strip(' ,')[:200]
+            break
+    if not model:
+        prefix = fname.split('_')[0]
+        model = prefix if prefix.upper().startswith('GA') else top_folder
+    return model, serial
+
+
+def parse_file(fid, path, top_folder):
+    fname = os.path.basename(path)
+    rows, first, total_chars = [], [], 0
+    docno = None
+    cur = None  # current assembly/header: dict(ref, qty, name)
+    seen_kits = set()
+
+    def emit(page, ref, pn, name, qty, is_kit, remarks=None):
+        name = (name or '').strip() or None
+        rows.append((page, norm_ref(ref), pn, name, norm_qty(qty),
+                     bool(is_kit or (name and re.search(r'\bkits?\b', name, re.I))),
+                     (remarks or '').strip() or None))
+
+    for pno, text in page_texts(path):
+        total_chars += len(text.strip())
+        if pno < 6:
+            first.append(text)
+            if not docno:
+                m = re.search(rf'No\.\s*({PN})', text)
+                docno = m.group(1) if m else None
+        page = pno + 1
+        has_ac, has_b = HDR_AC.search(text), HDR_B.search(text)
+
+        if has_ac:
+            kit_page = bool(KIT_PAGE.search(text[:300]))
+            for raw in text.split('\n'):
+                line = re.sub(r'\s+', ' ', raw).strip()
+                if not line or HDR_AC.match(line):
+                    continue
+                if docno and (line.startswith(docno) or line.endswith(docno)
+                              or re.fullmatch(rf'\d+ {docno}|{docno} \d+', line)):
+                    continue
+                m = KIT_REF.search(line)
+                if m:
+                    key = m.group('pn')
+                    if key not in seen_kits:
+                        seen_kits.add(key)
+                        emit(page, None, key, m.group('name'), None, True)
+                    continue
+                if line.startswith('Substituted by') or re.match(rf'^{PN} - ', line):
+                    continue
+                m = ROW.match(line)
+                if m and not (m.group('pn') is None and m.group('ref') is None and m.group('dot')):
+                    name, remarks = m.group('name'), None
+                    parts = VALIDITY.split(name, maxsplit=1)
+                    if len(parts) == 2:
+                        name, remarks = parts
+                    if m.group('pn'):
+                        ref = m.group('ref') or (cur['ref'] if m.group('dot') and cur else None)
+                        emit(page, ref, m.group('pn'), name, m.group('qty'), kit_page,
+                             remarks or ('part of assembly above' if m.group('dot') else None))
+                        if not m.group('dot'):
+                            cur = {'ref': m.group('ref'), 'qty': m.group('qty'), 'name': name}
+                    else:
+                        cur = {'ref': m.group('ref'), 'qty': m.group('qty'), 'name': name}
+                    continue
+                m = BULLET_NOQTY.match(line)
+                if m:
+                    emit(page, cur and cur['ref'], m.group('pn'), m.group('name'), None, kit_page,
+                         'part of assembly above')
+                    continue
+                m = VARIANT.match(line)
+                if m:
+                    rem = m.group('rem')
+                    if rem and rem.isdigit():
+                        continue  # page footer like "2930 7052 03 11"
+                    if cur:
+                        emit(page, cur['ref'], m.group('pn'), cur['name'], cur['qty'], kit_page, rem)
+                    else:
+                        emit(page, None, m.group('pn'), rem, None, kit_page)
+                    continue
+                if kit_page and re.search(r'\bkit\b', line, re.I) and not re.search(r'\d{4}', line):
+                    cur = {'ref': None, 'qty': None, 'name': line}  # kit header without qty
+                    continue
+                # continuation of the previous variant's remark ("IEC 230V/50Hz", "(A/W)")
+                if (rows and rows[-1][0] == page and cur and rows[-1][3] == (cur['name'] or '').strip()
+                        and len(line) <= 40 and not re.match(r'^\d', line)):
+                    r = rows[-1]
+                    rows[-1] = r[:6] + (((r[6] or '') + ' ' + line).strip(),)
+        elif has_b:
+            for m in ROW_B.finditer(re.sub(r'[ \t]+', ' ', text)):
+                emit(page, m.group('ref'), fmt_pn10(m.group('pn')), m.group('name').title(),
+                     m.group('qty'), False, 'drawing parts list')
+        else:
+            for m in GENERIC_KIT.finditer(text):
+                key = m.group('pn')
+                if key != docno and key not in seen_kits:
+                    seen_kits.add(key)
+                    emit(page, None, key, re.sub(r'\s+', ' ', m.group('name')).strip(' -–:'), None, True)
+
+    return rows, first, total_chars
+
+
+def main():
+    env = dict(l.strip().split('=', 1) for l in open('/opt/postgres/.env') if '=' in l)
+    conn = psycopg2.connect(host='127.0.0.1', port=5432, dbname='atlas_catalog',
+                            user='decomp', password=env['POSTGRES_PASSWORD'])
+    cur = conn.cursor()
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS atlas_parts_catalog (
+        id serial primary key,
+        source_file int references manuals_inventory(id),
+        model text,
+        serial_from text,
+        ref text,
+        part_number text,
+        part_name text,
+        qty int,
+        is_kit boolean,
+        remarks text,
+        source_page int,
+        extracted_at timestamp default now()
+    )""")
+    cur.execute("CREATE INDEX IF NOT EXISTS atlas_parts_catalog_pn ON atlas_parts_catalog(part_number)")
+    cur.execute("CREATE INDEX IF NOT EXISTS atlas_parts_catalog_src ON atlas_parts_catalog(source_file)")
+    conn.commit()
+
+    cur.execute("SELECT id, full_path, top_folder FROM manuals_inventory "
+                "WHERE extension='pdf' AND top_folder = ANY(%s) ORDER BY id", (list(FOLDERS),))
+    files = [f for f in cur.fetchall() if not ONLY or any(s in f[1] for s in ONLY)]
+
+    ok, empty, skipped = [], [], []
+    for n, (fid, path, top) in enumerate(files, 1):
+        name = os.path.relpath(path, '/opt/atlas-manuals/Industrial Manuals')
+        try:
+            rows, first, chars = parse_file(fid, path, top)
+            npages = None
+            if not rows and chars < 200:
+                skipped.append((name, 'нет текстового слоя (скан), нужен OCR'))
+                status = 'SCAN'
+            else:
+                model, serial = detect_meta(first, os.path.basename(path), top)
+                cur.execute("DELETE FROM atlas_parts_catalog WHERE source_file=%s", (fid,))
+                execute_values(cur, """INSERT INTO atlas_parts_catalog
+                    (source_file, model, serial_from, source_page, ref, part_number, part_name,
+                     qty, is_kit, remarks) VALUES %s""",
+                    [(fid, model, serial) + r for r in rows], page_size=1000)
+                conn.commit()
+                (ok if rows else empty).append((name, len(rows)))
+                status = f'{len(rows)} rows'
+        except Exception as e:
+            conn.rollback()
+            skipped.append((name, f'ошибка: {e!r}'[:300]))
+            traceback.print_exc(limit=2)
+            status = 'ERROR'
+        print(f'[{n}/{len(files)}] {status:>10}  {name}', flush=True)
+
+    with open(LOG_PATH, 'w') as f:
+        f.write('# Не удалось разобрать\n')
+        for n_, why in skipped:
+            f.write(f'{n_}\t{why}\n')
+        f.write('\n# Текст есть, но запчастей/китов не найдено\n')
+        for n_, _ in empty:
+            f.write(f'{n_}\n')
+
+    cur.execute("SELECT count(*), count(*) FILTER (WHERE is_kit) FROM atlas_parts_catalog")
+    total, kits = cur.fetchone()
+    print(f'\nФайлов всего: {len(files)}')
+    print(f'Успешно, с данными: {len(ok)}')
+    print(f'Текст есть, данных нет: {len(empty)}')
+    print(f'Пропущено: {len(skipped)}')
+    for n_, why in skipped:
+        print(f'  - {n_}  [{why}]')
+    print(f'Строк в atlas_parts_catalog: {total} (из них is_kit: {kits})')
+    conn.close()
+
+
+if __name__ == '__main__':
+    main()
+
+
+# ===== 2026-09-25T13:53:08  Write  /root/atlas_postprocess.py
+"""Post-processing of atlas_parts_catalog (run after atlas_extract_parts.py).
+
+1. is_kit: true only for rows whose part_name contains the word "kit" or whose
+   part_number starts with "29". Demoted rows that are bullet items ("part of
+   assembly above") directly under a kit row on the same PDF page get
+   "component of kit <kit part_number>" appended to remarks.
+2. atlas_parts_models: one row per (part, normalized model), parsed from model.
+   Rows whose model is only a folder / file-name fallback are left out.
+"""
+import re
+
+import psycopg2
+from psycopg2.extras import execute_values
+
+KIT_RULE = r"(part_name ~* '\mkits?\M' OR part_number LIKE '29%')"
+
+TOKEN = re.compile(
+    r'(?:\bGA\s?|(?<=[,\s])-\s?)(\d{2,3})(\+|[CL](?![a-z]))?'
+    r'(?:\s?(W)(?=\b|\s?VSD))?(?:\s?(VSD\+?))?')
+
+
+def normalize(model):
+    """'GA37, GA45, GA50, GA55 VSD GA50W, GA55W VSD' -> ['GA 37 VSD', ..., 'GA 55 W VSD']"""
+    s = re.sub(r'[A-Z]{3}\s?-?\s?\d{3}\s?\d{3}', ' ', model)  # serial numbers
+    s = re.sub(r'\s+and\s+', ', ', s)
+    # groups: a new group starts where "GA" follows whitespace instead of a comma
+    groups = re.split(r'(?<=[^,\s])\s+(?=GA\s?\d)', s)
+    out = []
+    for g in groups:
+        toks = [list(m.groups()) for m in TOKEN.finditer(g)]
+        if not toks:
+            continue
+        # "GA37, GA45, GA50, GA55 VSD": a trailing VSD applies to the whole group
+        if len(toks) > 1 and toks[-1][3] and not any(t[3] for t in toks[:-1]):
+            for t in toks[:-1]:
+                t[3] = toks[-1][3]
+        for num, mod, w, vsd in toks:
+            name = f'GA {num}{mod or ""}' + (' W' if w else '') + (f' {vsd}' if vsd else '')
+            if name not in out:
+                out.append(name)
+    return out
+
+
+def main():
+    env = dict(l.strip().split('=', 1) for l in open('/opt/postgres/.env') if '=' in l)
+    conn = psycopg2.connect(host='127.0.0.1', port=5432, dbname='atlas_catalog',
+                            user='decomp', password=env['POSTGRES_PASSWORD'])
+    cur = conn.cursor()
+
+    # --- 1. is_kit ---------------------------------------------------------
+    cur.execute(f"""
+    WITH ordered AS (
+        SELECT id, source_file, source_page, ref, remarks, part_number, is_kit,
+               {KIT_RULE} AS kit_new,
+               SUM(CASE WHEN remarks IS DISTINCT FROM 'part of assembly above' THEN 1 ELSE 0 END)
+                   OVER (PARTITION BY source_file, source_page ORDER BY id) AS grp
+        FROM atlas_parts_catalog
+    ), anchors AS (  -- first non-bullet row of each bullet block = the assembly/kit above
+        SELECT DISTINCT ON (source_file, source_page, grp) source_file, source_page, grp,
+               id AS anchor_id, part_number AS anchor_pn, kit_new AS anchor_is_kit
+        FROM ordered ORDER BY source_file, source_page, grp, id
+    ), demoted AS (
+        SELECT o.id,
+               CASE WHEN o.remarks = 'part of assembly above' AND o.ref IS NULL
+                         AND a.anchor_is_kit AND a.anchor_id < o.id AND a.anchor_pn IS NOT NULL
+                    THEN a.anchor_pn END AS parent_kit
+        FROM ordered o JOIN anchors a USING (source_file, source_page, grp)
+        WHERE o.is_kit AND NOT COALESCE(o.kit_new, false)
+    )
+    UPDATE atlas_parts_catalog c
+    SET is_kit = false,
+        remarks = CASE WHEN d.parent_kit IS NULL THEN c.remarks
+                       ELSE concat_ws('; ', c.remarks, 'component of kit ' || d.parent_kit) END
+    FROM demoted d WHERE c.id = d.id
+    RETURNING d.parent_kit IS NOT NULL
+    """)
+    res = [r[0] for r in cur.fetchall()]
+    print(f'is_kit: снято с {len(res)} строк, из них с найденным родительским китом: {sum(res)}')
+
+    # --- 2. models ---------------------------------------------------------
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS atlas_parts_models (
+        part_id int NOT NULL REFERENCES atlas_parts_catalog(id) ON DELETE CASCADE,
+        model_normalized text NOT NULL,
+        PRIMARY KEY (part_id, model_normalized)
+    )""")
+    cur.execute("CREATE INDEX IF NOT EXISTS atlas_parts_models_model ON atlas_parts_models(model_normalized)")
+    cur.execute("TRUNCATE atlas_parts_models")
+
+    # fallback models = folder name or file-name prefix (not a real model list)
+    cur.execute("""
+    SELECT DISTINCT c.model,
+           bool_or(c.model = m.top_folder OR c.model = split_part(m.filename, '_', 1)) OVER (PARTITION BY c.model)
+    FROM atlas_parts_catalog c JOIN manuals_inventory m ON m.id = c.source_file
+    WHERE c.model IS NOT NULL""")
+    mapping, fallback = [], []
+    for model, is_fallback in cur.fetchall():
+        if is_fallback:
+            fallback.append(model)
+            continue
+        for norm in normalize(model):
+            mapping.append((model, norm))
+        print(f'  {model[:70]:<70} -> {", ".join(normalize(model))}')
+    cur.execute("CREATE TEMP TABLE model_map (model text, model_normalized text)")
+    execute_values(cur, "INSERT INTO model_map VALUES %s", mapping)
+    cur.execute("""
+    INSERT INTO atlas_parts_models (part_id, model_normalized)
+    SELECT c.id, mm.model_normalized
+    FROM atlas_parts_catalog c JOIN model_map mm ON mm.model = c.model
+    ON CONFLICT DO NOTHING""")
+    print(f'atlas_parts_models: вставлено {cur.rowcount} связей')
+    cur.execute("SELECT count(*) FROM atlas_parts_catalog WHERE model = ANY(%s)", (fallback,))
+    print(f'Пропущено как папка/имя файла: {cur.fetchone()[0]} строк, значения: {fallback}')
+    conn.commit()
+    conn.close()
+
+
+if __name__ == '__main__':
+    main()
+
