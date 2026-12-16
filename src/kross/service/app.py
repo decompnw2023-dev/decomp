@@ -27,13 +27,18 @@ from pathlib import Path
 from kross.bitrix.fields import CFG, request_type, to_equipment_request
 from kross.llm.client import AllModelsFailed, LLMClient
 from kross.podbor.pipeline import run_podbor
-from kross.podbor.revision import new_state, revise
+from kross.podbor.calc import calculate
+from kross.podbor.kp import build_kp
+from kross.podbor.revision import new_state, request_from_state, revise
+from kross.podbor.search import SearchResult
 from kross.podbor.search import WebSearcher
 
 F_COMMENT = CFG["common"]["agent_comment"]["code"]
 F_VERSION = CFG["equipment"]["version"]["code"]
 F_TOTAL = CFG["equipment"]["total_rf"]["code"]
 F_REVISION = CFG["equipment"]["revision"]["code"]
+F_KP_TECH = CFG["equipment"]["kp_tech"]["code"]
+F_KP_UPSELL = CFG["equipment"]["kp_upsell"]["code"]
 
 
 class StateStore:
@@ -94,14 +99,23 @@ def handle_podbor(body: dict, store: StateStore, searcher, llm) -> dict:
                 action = "podbor"
             else:   # не хватает данных или «Нужен инженер» — без поиска и без версии
                 action, version = "questions", None
-        searches = (store.get(item_id) or {}).get("searches", [])
+        st = store.get(item_id) or {}
+        searches = st.get("searches", [])
+        kp = None
+        if action in ("podbor", "revision") and st:
+            r_ = request_from_state(st)
+            kp = build_kp(r_, calculate(r_), [SearchResult(**x) for x in searches])
         log.update({"sec": round(time.time() - t0), "action": action, "version": version,
                     "searches": sum(s.get("searches", 0) for s in searches),
                     "tokens_in": sum(s.get("tokens_in", 0) for s in searches),
                     "tokens_out": sum(s.get("tokens_out", 0) for s in searches),
                     "answered_by": ", ".join(sorted({s.get("step") or "—" for s in searches}))})
-        return {"action": action, "version": version, "text": "\n\n".join(parts),
-                "fields": _fields(parts, version, totals, clear_revision=bool(req.revision)), "log": log}
+        fields = _fields(parts, version, totals, clear_revision=bool(req.revision))
+        if kp:
+            fields[F_KP_TECH] = kp["tech"]
+            fields[F_KP_UPSELL] = kp["upsell"]
+        return {"action": action, "version": version, "text": "\n\n".join(parts), "fields": fields,
+                "kp": {"rows": kp["rows"]} if kp else None, "log": log}
     except AllModelsFailed as e:
         text = f"ОШИБКА: нейросеть не ответила, подбор не выполнен. Повторите позже. ({e})"
         return {"action": "error", "text": text, "fields": {F_COMMENT: [text]}, "log": {**log, "error": str(e)[:500]}}

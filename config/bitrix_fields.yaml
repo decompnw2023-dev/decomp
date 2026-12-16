@@ -36,3 +36,5 @@ equipment:   # модуль «Оборудование» (Подбор)
   revision:         {code: ufCrm18PravkaAgentu, type: string, label: "Правка для агента"}
   version:          {code: ufCrm18VersiyaPodbora, type: integer, label: "Версия подбора", writer: agent}
   total_rf:         {code: ufCrm18ItogoRf, type: money, label: "Итого подтверждённое РФ, ₽", writer: agent}
+  kp_tech:          {code: ufCrm18KpTehReshenie, type: string, label: "КП: техническое решение (агент)", writer: agent}   # UF_CRM_18_KP_TEH_RESHENIE, id 1100, создано 16.12.2026
+  kp_upsell:        {code: ufCrm18KpDopprodazha, type: string, label: "КП: рекомендуем дополнительно (агент)", writer: agent}  # UF_CRM_18_KP_DOPPRODAZHA, id 1102
