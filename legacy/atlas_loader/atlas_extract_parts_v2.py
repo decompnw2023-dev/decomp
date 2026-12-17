@@ -1,27 +1,37 @@
 """Extract Atlas Copco parts lists / service kits from PDFs into atlas_parts_catalog.
 
-Usage: atlas_extract_parts_v2.py [--log FILE] [--only SUBSTR ...] FOLDER [FOLDER ...]
+Usage: atlas_extract_parts_v2.py [--apply] [--csv FILE] [--log FILE] [--only SUBSTR ...] FOLDER [FOLDER ...]
 FOLDER = manuals_inventory.top_folder, e.g. "GA90-160 (2018)".
+
+12.12.2026 (новый сервер): по умолчанию СУХОЙ ПРОГОН — база не нужна и не трогается,
+PDF берутся из папки $MANUALS_ROOT/Industrial Manuals/<FOLDER> (вложенные папки тоже).
+С --apply — как раньше: список файлов из manuals_inventory, по каждому файлу
+DELETE своих строк + INSERT. Пути в описи начинаются с /opt/atlas-manuals —
+заменяются на $MANUALS_ROOT (по умолчанию тот же /opt/atlas-manuals).
 """
 import argparse
+import csv
 import os
 import re
 import sys
 import traceback
 
-import psycopg2
 import pdfplumber
 import pypdfium2 as pdfium
-from psycopg2.extras import execute_values
 
 _ap = argparse.ArgumentParser()
 _ap.add_argument('folders', nargs='+', help='top-level folders (manuals_inventory.top_folder)')
+_ap.add_argument('--apply', action='store_true', help='write to the database (default: dry run, no DB)')
+_ap.add_argument('--csv', help='dry run: save all extracted rows to this CSV for checking')
 _ap.add_argument('--log', default='atlas_parts_unparsed.txt', help='log of skipped / empty files')
 _ap.add_argument('--only', nargs='*', default=[], help='optional substrings of paths, for test runs')
 _args = _ap.parse_args()
 FOLDERS = tuple(_args.folders)
 LOG_PATH = _args.log
 ONLY = _args.only
+OLD_ROOT = '/opt/atlas-manuals'
+MANUALS_ROOT = os.environ.get('MANUALS_ROOT', OLD_ROOT).rstrip('/\\')
+IM_ROOT = os.path.join(MANUALS_ROOT, 'Industrial Manuals')
 
 PN = r'\d{4} \d{4} \d{2}'
 QTY = r'\d+|AR'
@@ -293,41 +303,75 @@ def parse_file(fid, path, top_folder):
     return rows, first, total_chars, plumber_pages
 
 
-def main():
+def local_files():
+    """Dry run: PDFs straight from the folder, no database (id = None)."""
+    out = []
+    for top in FOLDERS:
+        base = os.path.join(IM_ROOT, top)
+        if not os.path.isdir(base):
+            print(f'НЕТ ПАПКИ: {base}', flush=True)
+            continue
+        for d, _, names in os.walk(base):
+            for n in sorted(names):
+                if n.lower().endswith('.pdf'):
+                    out.append((None, os.path.join(d, n), top))
+    return sorted(out, key=lambda f: f[1])
+
+
+def db_connect():
+    import psycopg2
     # Git: подключение из переменных .env (PG_*), было — чтение /opt/postgres/.env на старом сервере
-    conn = psycopg2.connect(host=os.environ.get('PG_HOST', '127.0.0.1'), port=int(os.environ.get('PG_PORT', '5432')),
+    return psycopg2.connect(host=os.environ.get('PG_HOST', '127.0.0.1'), port=int(os.environ.get('PG_PORT', '5432')),
                             dbname=os.environ['PG_DB'], user=os.environ['PG_USER'],
                             password=os.environ['PG_PASSWORD'])
-    cur = conn.cursor()
-    cur.execute("""
-    CREATE TABLE IF NOT EXISTS atlas_parts_catalog (
-        id serial primary key,
-        source_file int references manuals_inventory(id),
-        model text,
-        serial_from text,
-        ref text,
-        part_number text,
-        part_name text,
-        qty int,
-        is_kit boolean,
-        remarks text,
-        source_page int,
-        extracted_at timestamp default now()
-    )""")
-    cur.execute("CREATE INDEX IF NOT EXISTS atlas_parts_catalog_pn ON atlas_parts_catalog(part_number)")
-    cur.execute("CREATE INDEX IF NOT EXISTS atlas_parts_catalog_src ON atlas_parts_catalog(source_file)")
-    conn.commit()
 
-    cur.execute("SELECT id, full_path, top_folder FROM manuals_inventory "
-                "WHERE extension='pdf' AND top_folder = ANY(%s) ORDER BY id", (list(FOLDERS),))
-    files = [f for f in cur.fetchall() if not ONLY or any(s in f[1] for s in ONLY)]
+
+def main():
+    conn = cur = None
+    if _args.apply:
+        from psycopg2.extras import execute_values
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS atlas_parts_catalog (
+            id serial primary key,
+            source_file int references manuals_inventory(id),
+            model text,
+            serial_from text,
+            ref text,
+            part_number text,
+            part_name text,
+            qty int,
+            is_kit boolean,
+            remarks text,
+            source_page int,
+            extracted_at timestamp default now()
+        )""")
+        cur.execute("CREATE INDEX IF NOT EXISTS atlas_parts_catalog_pn ON atlas_parts_catalog(part_number)")
+        cur.execute("CREATE INDEX IF NOT EXISTS atlas_parts_catalog_src ON atlas_parts_catalog(source_file)")
+        conn.commit()
+        cur.execute("SELECT id, full_path, top_folder FROM manuals_inventory "
+                    "WHERE extension='pdf' AND top_folder = ANY(%s) ORDER BY id", (list(FOLDERS),))
+        files = [(fid, MANUALS_ROOT + p[len(OLD_ROOT):] if p.startswith(OLD_ROOT) else p, top)
+                 for fid, p, top in cur.fetchall()]
+    else:
+        print('СУХОЙ ПРОГОН: база не используется, ничего не записывается.\n', flush=True)
+        files = local_files()
+    files = [f for f in files if not ONLY or any(s in f[1] for s in ONLY)]
+
+    csv_f = csv_w = None
+    if _args.csv and not _args.apply:
+        csv_f = open(_args.csv, 'w', newline='', encoding='utf-8-sig')
+        csv_w = csv.writer(csv_f, delimiter=';')
+        csv_w.writerow(['file', 'model', 'serial_from', 'page', 'ref', 'part_number', 'part_name',
+                        'qty', 'is_kit', 'remarks'])
 
     ok, empty, skipped = [], [], []
+    new_rows = new_kits = deleted = 0
     for n, (fid, path, top) in enumerate(files, 1):
-        name = os.path.relpath(path, '/opt/atlas-manuals/Industrial Manuals')
+        name = os.path.relpath(path, IM_ROOT)
         try:
             rows, first, chars, pl_pages = parse_file(fid, path, top)
-            npages = None
             if not rows and chars < 200:
                 skipped.append((name, 'нет текстового слоя (скан), нужен OCR'))
                 status = 'SCAN'
@@ -336,22 +380,33 @@ def main():
                 status = 'GARBLED'
             else:
                 model, serial = detect_meta(first, os.path.basename(path), top)
-                cur.execute("DELETE FROM atlas_parts_catalog WHERE source_file=%s", (fid,))
-                execute_values(cur, """INSERT INTO atlas_parts_catalog
-                    (source_file, model, serial_from, source_page, ref, part_number, part_name,
-                     qty, is_kit, remarks) VALUES %s""",
-                    [(fid, model, serial) + r for r in rows], page_size=1000)
-                conn.commit()
+                if _args.apply:
+                    cur.execute("DELETE FROM atlas_parts_catalog WHERE source_file=%s", (fid,))
+                    deleted += cur.rowcount
+                    execute_values(cur, """INSERT INTO atlas_parts_catalog
+                        (source_file, model, serial_from, source_page, ref, part_number, part_name,
+                         qty, is_kit, remarks) VALUES %s""",
+                        [(fid, model, serial) + r for r in rows], page_size=1000)
+                    conn.commit()
+                elif csv_w:
+                    for r in rows:
+                        csv_w.writerow([name, model, serial] + list(r))
+                new_rows += len(rows)
+                new_kits += sum(1 for r in rows if r[5])
                 (ok if rows else empty).append((name, len(rows)))
                 status = f'{len(rows)} rows' + (f' (pdfplumber: {pl_pages} p.)' if pl_pages else '')
+                status += f' | model={model!r} serial={serial!r}'
         except Exception as e:
-            conn.rollback()
+            if conn:
+                conn.rollback()
             skipped.append((name, f'ошибка: {e!r}'[:300]))
             traceback.print_exc(limit=2)
             status = 'ERROR'
-        print(f'[{n}/{len(files)}] {status:>10}  {name}', flush=True)
+        print(f'[{n}/{len(files)}] {status}  {name}', flush=True)
 
-    with open(LOG_PATH, 'w') as f:
+    if csv_f:
+        csv_f.close()
+    with open(LOG_PATH, 'w', encoding='utf-8') as f:
         f.write('# Не удалось разобрать\n')
         for n_, why in skipped:
             f.write(f'{n_}\t{why}\n')
@@ -359,16 +414,21 @@ def main():
         for n_, _ in empty:
             f.write(f'{n_}\n')
 
-    cur.execute("SELECT count(*), count(*) FILTER (WHERE is_kit) FROM atlas_parts_catalog")
-    total, kits = cur.fetchone()
     print(f'\nФайлов всего: {len(files)}')
     print(f'Успешно, с данными: {len(ok)}')
     print(f'Текст есть, данных нет: {len(empty)}')
     print(f'Пропущено: {len(skipped)}')
     for n_, why in skipped:
         print(f'  - {n_}  [{why}]')
-    print(f'Строк в atlas_parts_catalog: {total} (из них is_kit: {kits})')
-    conn.close()
+    print(f'Строк из этих файлов: {new_rows} (из них is_kit: {new_kits})')
+    if _args.apply:
+        print(f'Удалено старых строк этих файлов: {deleted}')
+        cur.execute("SELECT count(*), count(*) FILTER (WHERE is_kit) FROM atlas_parts_catalog")
+        total, kits = cur.fetchone()
+        print(f'Строк в atlas_parts_catalog: {total} (из них is_kit: {kits})')
+        conn.close()
+    else:
+        print('Сухой прогон: в базу ничего не записано.')
 
 
 if __name__ == '__main__':
